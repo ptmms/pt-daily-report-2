@@ -1,0 +1,277 @@
+import { Fragment, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as RPointerEvent, type ReactNode } from "react";
+import { type Config, MAIN_TX, MAIN_TX_SEP, type Patient, PATIENT_TYPES, type SlotPart, type StartReport, blankPatient, makeSlots, schedulePatients, slotPatients } from "../domain";
+
+import { boxCls } from "./fields";
+
+const typeBox = boxCls("pink");
+const txBox = boxCls("green");
+
+/** 체크 칸 전체 넓이는 항목이 늘어도 그대로 두고, 그 안을 고르게 나눈다. */
+const checkGrid = "grid w-[224px] shrink-0 items-center justify-items-center gap-x-[2px]";
+const checkCols = { gridTemplateColumns: `repeat(${PATIENT_TYPES.length}, minmax(0,1fr)) 3px ${MAIN_TX.map(t => (t === MAIN_TX_SEP ? "3px minmax(0,1fr)" : "minmax(0,1fr)")).join(" ")}` };
+const Bar = ({ hide }: { hide?: boolean }) => <span className={`h-4 border-l ${hide ? "border-transparent" : "border-[#DCE5EA]"}`} />;
+
+type Spot = { t: string; i: number };
+type Drag = Spot & { name: string; x: number; y: number; over: Spot | null };
+
+/** 환자 한 명을 다른 자리로 옮긴다. 같은 시간이면 순서를 바꾸고, 다른 시간이면 빈 줄을 채우거나 줄을 하나 더 만든다. */
+export function movePatient(slots: Record<string, Patient[]>, from: Spot, to: Spot): Record<string, Patient[]> {
+  const src = slots[from.t] ?? [], p = src[from.i];
+  if (!p || (from.t === to.t && from.i === to.i)) return slots;
+  const rest = src.filter((_, j) => j !== from.i);
+  if (from.t === to.t) { rest.splice(to.i, 0, p); return { ...slots, [from.t]: rest }; }
+  const dst = [...(slots[to.t] ?? [])];
+  const blank = dst[to.i] && !dst[to.i].name.trim() ? to.i : dst.findIndex(x => !x.name.trim());
+  if (blank >= 0) dst[blank] = p; else dst.push(p);
+  return { ...slots, [from.t]: rest, [to.t]: dst };
+}
+
+/** 시간별 환자 스케줄. 오전은 왼쪽, 오후는 오른쪽. Enter 로 다음 환자 칸, 화살표로 상하좌우 이동. */
+export default function ScheduleEditor({ value, onChange, config, onLoadPrevious, pmFooter, halfLocked, withMissed }: {
+  /** CCR 옆에 미실시 체크 칸을 둔다(일일 보고에서만) */
+  withMissed?: boolean;
+  /** 휴가나 반차가 들어 있는 날: 반휴는 휴가 메뉴를 따르고 여기서 바꾸지 않는다 */
+  halfLocked?: boolean;
+  value: StartReport; onChange: (v: StartReport) => void; config: Config; onLoadPrevious?: () => void;
+  /** 오후 시간표 아래에 붙는 칸(팀장 지시사항) */
+  pmFooter?: ReactNode;
+}) {
+  const slots = makeSlots(value.interval, config.lunch);
+  const box_ = useRef<HTMLDivElement>(null);
+  const listed = schedulePatients(value, config.lunch);
+  const count = listed.length;
+  const totals = [
+    ...PATIENT_TYPES.map(t => ({ key: t, n: listed.filter(p => p.type === t).length, pink: true })),
+    ...MAIN_TX.map(t => ({ key: t, n: listed.filter(p => p.tx.includes(t)).length, pink: false })),
+  ];
+
+  const setSlot = (t: string, list: Patient[]) => onChange({ ...value, slots: { ...value.slots, [t]: list } });
+  const listOf = (t: string) => (value.slots[t]?.length ? value.slots[t] : [blankPatient()]);
+  const setPatient = (t: string, i: number, p: Partial<Patient>) => setSlot(t, listOf(t).map((x, j) => (j === i ? { ...x, ...p } : x)));
+  const addPatient = (t: string) => {
+    setSlot(t, [...listOf(t), blankPatient()]);
+    requestAnimationFrame(() => {
+      const els = box_.current?.querySelectorAll<HTMLInputElement>(`[data-slot="${t}"]`);
+      els?.[els.length - 1]?.focus();
+    });
+  };
+  // --- 이름 끌어서 옮기기 ---
+  const latest = useRef({ value, onChange });
+  latest.current = { value, onChange };
+  const [drag, setDrag] = useState<Drag | null>(null);
+  const stop = useRef<(() => void) | null>(null);
+  useEffect(() => () => stop.current?.(), []);
+
+  /** grip(⋮⋮)은 바로, 이름 칸은 칸 밖으로 끌고 나갈 때부터 옮기기로 본다(칸 안에서는 글자 고르기). */
+  const grab = (e: RPointerEvent<HTMLElement>, t: string, i: number, grip: boolean) => {
+    const name = (latest.current.value.slots[t]?.[i]?.name ?? "").trim();
+    if (!name || e.button !== 0 || (!grip && e.pointerType === "touch")) return;
+    if (grip) e.preventDefault();
+    const box = e.currentTarget.getBoundingClientRect(), id = e.pointerId, x0 = e.clientX, y0 = e.clientY;
+    let on = false, over: Spot | null = null;
+    const spot = (x: number, y: number): Spot | null => {
+      const el = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-drop]");
+      return el && box_.current?.contains(el) ? { t: el.dataset.drop!, i: Number(el.dataset.row) } : null;
+    };
+    const move = (m: PointerEvent) => {
+      if (m.pointerId !== id) return;
+      if (!on) {
+        const out = m.clientX < box.left - 3 || m.clientX > box.right + 3 || m.clientY < box.top - 3 || m.clientY > box.bottom + 3;
+        if (grip ? Math.hypot(m.clientX - x0, m.clientY - y0) < 4 : !out) return;
+        on = true;
+        (document.activeElement as HTMLElement | null)?.blur?.();
+        document.body.style.userSelect = "none"; document.body.style.cursor = "grabbing";
+      }
+      m.preventDefault();
+      window.getSelection()?.removeAllRanges();
+      if (m.clientY < 90) window.scrollBy(0, -14); else if (m.clientY > window.innerHeight - 90) window.scrollBy(0, 14);
+      over = spot(m.clientX, m.clientY);
+      setDrag({ t, i, name, x: m.clientX, y: m.clientY, over });
+    };
+    const end = () => {
+      window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", end); window.removeEventListener("keydown", esc);
+      document.body.style.userSelect = ""; document.body.style.cursor = "";
+      stop.current = null; setDrag(null);
+    };
+    const up = (u: PointerEvent) => {
+      if (u.pointerId !== id) return;
+      const to = on ? spot(u.clientX, u.clientY) : null;
+      end();
+      const { value: v, onChange: put } = latest.current;
+      if (to) { const slots = movePatient(v.slots, { t, i }, to); if (slots !== v.slots) put({ ...v, slots }); }
+    };
+    const esc = (k: globalThis.KeyboardEvent) => { if (k.key === "Escape") end(); };
+    stop.current?.();
+    stop.current = end;
+    window.addEventListener("pointermove", move, { passive: false }); window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", end); window.addEventListener("keydown", esc);
+  };
+
+  const removePatient = (t: string, i: number) => setSlot(t, listOf(t).filter((_, j) => j !== i));
+
+  const enter = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+    e.preventDefault();
+    const all = [...(box_.current?.querySelectorAll<HTMLInputElement>("input[data-slot]:not(:disabled)") ?? [])];
+    const i = all.indexOf(e.currentTarget);
+    all[i + (e.shiftKey ? -1 : 1)]?.focus();
+  };
+
+  const switchInterval = (iv: 30 | 20) => {
+    if (iv === value.interval) return;
+    const keep = Object.fromEntries(Object.entries(value.slots).filter(([, v]) => v.some(p => p.name.trim())));
+    const lost = Object.keys(keep).filter(t => !makeSlots(iv, config.lunch).some(s => s.time === t));
+    if (lost.length && !confirm(`${lost.join(", ")} 칸의 내용은 ${iv}분 간격 시간표에 없어서 사라져요. 바꿀까요?`)) return;
+    onChange({ ...value, interval: iv, slots: Object.fromEntries(Object.entries(keep).filter(([t]) => !lost.includes(t))) });
+  };
+
+  const off = (part: SlotPart) => (part === "am" && value.halfAm) || (part === "pm" && value.halfPm) || (part === "lunch" && !value.lunchOn);
+
+  const head = (
+    <div className="flex items-center gap-1.5 border-b border-[#DCE5EA] bg-[#F5F8FA] px-2 py-1 text-[12px] font-medium text-[#5B7180]">
+      <span className="w-[3.6rem] shrink-0">시간</span>
+      <span className="min-w-0 flex-1">환자명</span>
+      <span className={`${checkGrid} text-[11.5px] tracking-[-0.03em]`} style={checkCols}>
+        {PATIENT_TYPES.map(t => <span key={t}>{t}</span>)}
+        <Bar hide />
+        {MAIN_TX.map(t => <Fragment key={t}>{t === MAIN_TX_SEP && <Bar />}<span>{t}</span></Fragment>)}
+      </span>
+      {withMissed && <span className="relative -my-1 grid w-10 shrink-0 place-items-center self-stretch bg-[#FAD7E3] text-[11.5px] font-semibold tracking-[-0.03em] text-[#8A1F44]" title="체크하면 업무 마감 보고의 미실시 환자에 바로 들어가요">미실시</span>}
+      <span className="w-5 shrink-0" />
+    </div>
+  );
+  /** 미실시 칸 전체에 까는 옅은 분홍 띠. 칸의 자리(오른쪽 여백 8 + × 20 + 사이 6)에 맞춘다. */
+  const strip = withMissed && <span aria-hidden className="pointer-events-none absolute inset-y-0 right-[34px] w-10 bg-[#FDEDF3]" />;
+  const wide = withMissed ? "relative min-w-[32.5rem]" : "min-w-[30rem]";
+
+  const slotRows = (part: SlotPart) => slots.filter(s => s.part === part).map(s => {
+    const disabled = off(part);
+    return (
+      <div key={s.time} className="flex gap-1.5 border-t border-[#EEF2F4] px-2 py-[3px] first:border-t-0">
+        <div className="flex w-[3.6rem] shrink-0 items-start justify-between gap-1 pt-1">
+          <span className="text-[14px] font-semibold tabular-nums text-[#3B5566]">{s.time}</span>
+          {!disabled && (
+            <button type="button" onClick={() => addPatient(s.time)} aria-label={`${s.time}에 환자 추가`} title="이 시간에 환자 추가"
+              className="grid h-5 w-5 place-items-center rounded border border-[#8FB0BC] text-[13px] leading-none text-[#0B5862] hover:bg-[#E3F0F2]">+</button>
+          )}
+        </div>
+        <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] gap-[3px]">
+          {listOf(s.time).map((p, i) => (
+            <div key={i} data-drop={disabled ? undefined : s.time} data-row={i}
+              className={`flex items-center gap-1.5 rounded ${drag?.t === s.time && drag.i === i ? "opacity-40" : ""} ${drag?.over?.t === s.time && drag.over.i === i && !(drag.t === s.time && drag.i === i) ? "bg-[#D6F0E0] ring-2 ring-[#0E6B78]/50" : ""}`}>
+              <button type="button" tabIndex={-1} disabled={disabled || !p.name.trim()} onPointerDown={e => grab(e, s.time, i, true)}
+                aria-label={`${s.time} ${p.name || "환자"} 끌어서 옮기기`} title="끌어서 다른 시간으로 옮기기"
+                className="-mr-1.5 w-3 shrink-0 cursor-grab touch-none select-none text-[11px] leading-none text-[#9AACB8] hover:text-[#0E6B78] disabled:invisible">⋮⋮</button>
+              <input data-slot={s.time} value={p.name} disabled={disabled} onKeyDown={enter} onPointerDown={e => grab(e, s.time, i, false)} onChange={e => setPatient(s.time, i, { name: e.target.value })}
+                aria-label={`${s.time} 환자명${i ? ` ${i + 1}` : ""}`} placeholder={i ? "추가 환자" : "환자이름"}
+                className="h-7 min-w-0 flex-1 rounded border border-transparent bg-transparent px-1.5 text-[14px] outline-none hover:border-[#DCE5EA] focus:border-[#0E6B78] focus:bg-white disabled:hover:border-transparent" />
+              <span className={checkGrid} style={checkCols}>
+                {PATIENT_TYPES.map(t => (
+                  <input key={t} type="checkbox" className={typeBox} disabled={disabled} checked={p.type === t} aria-label={`${s.time} ${p.name || "환자"} ${t}`}
+                    onChange={() => setPatient(s.time, i, { type: p.type === t ? "" : t })} />
+                ))}
+                <Bar />
+                {MAIN_TX.map(t => (
+                  <Fragment key={t}>
+                    {t === MAIN_TX_SEP && <Bar />}
+                    <input type="checkbox" className={txBox} disabled={disabled} checked={p.tx.includes(t)} aria-label={`${s.time} ${p.name || "환자"} ${t}`}
+                      onChange={() => setPatient(s.time, i, { tx: p.tx.includes(t) ? p.tx.filter(x => x !== t) : [...p.tx, t] })} />
+                  </Fragment>
+                ))}
+              </span>
+              {withMissed && (
+                <label className="relative grid w-10 shrink-0 cursor-pointer place-items-center self-stretch">
+                  <input type="checkbox" className={typeBox} disabled={disabled || !p.name.trim()} checked={!!p.missed} aria-label={`${s.time} ${p.name || "환자"} 미실시`}
+                    onChange={e => setPatient(s.time, i, { missed: e.target.checked || undefined })} />
+                </label>
+              )}
+              <button type="button" onClick={() => removePatient(s.time, i)} disabled={disabled || (!p.name && listOf(s.time).length === 1)}
+                aria-label={`${s.time} ${p.name || "환자"} 줄 지우기`} className="w-5 shrink-0 text-[15px] text-[#9AACB8] hover:text-[#A42A22] disabled:invisible">×</button>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  });
+
+  const column = (title: string, part: "am" | "pm", flag: "halfAm" | "halfPm", halfLabel: string) => (
+    <div className="min-w-0">
+      <div className="mb-1.5 flex items-center gap-2">
+        <h4 className="text-[15px] font-semibold">{title}</h4>
+        <button type="button" role="switch" aria-checked={value[flag]} disabled={halfLocked} title={halfLocked ? "휴가 메뉴에 넣은 대로 켜져요. 휴가 메뉴에서 바꿔 주세요" : undefined} onClick={() => onChange({ ...value, [flag]: !value[flag] })}
+          className={`ml-auto rounded-md border px-3 py-1 text-[14px] font-semibold disabled:cursor-not-allowed ${value[flag] ? "border-[#A86A00] bg-[#FFF4DC] text-[#7A5200]" : "border-[#C9D6DE] bg-white text-[#3B5566] hover:border-[#0E6B78]"}`}>
+          {halfLabel}{value[flag] ? " 중" : ""}
+        </button>
+      </div>
+      <div className={`overflow-x-auto rounded-lg border border-[#DCE5EA] bg-white ${value[flag] ? "opacity-45" : ""}`}>
+        <div className={wide}>
+          {strip}
+          {head}
+          {value[flag] ? <p className="px-3 py-1 text-center text-[13px] font-semibold text-[#7A5200]">{halfLabel}라 입력하지 않아요</p> : null}
+          {slotRows(part)}
+        </div>
+      </div>
+      {value[flag] && slots.some(s => s.part === part && slotPatients(value, s).length > 0) && (
+        <p className="mt-1.5 rounded-md bg-[#FFF4DC] px-2.5 py-1.5 text-[14px] text-[#7A5200]"><b>반휴 중에 넣은 환자</b> {slots.filter(s => s.part === part).flatMap(s => slotPatients(value, s).map(p => `${s.time} ${p.name}`)).join(", ")} <span className="text-[13px]">(전체스케줄에서 고쳐요)</span></p>
+      )}
+      {part === "am" && (
+        <div className={`mt-2 overflow-hidden rounded-lg border ${value.lunchOn ? "border-[#D9C98F] bg-white" : "border-dashed border-[#D9C98F] bg-[#FBF8EF]"}`}>
+          <div className="flex items-center gap-2 bg-[#F1EEE4] px-2 py-1.5">
+            <span className="text-[14px] font-semibold text-[#6B5B2E]">점심시간 {config.lunch.from}~{config.lunch.to}</span>
+            <button type="button" role="switch" aria-checked={value.lunchOn} onClick={() => onChange({ ...value, lunchOn: !value.lunchOn })}
+              className={`ml-auto rounded-md px-3 py-1 text-[13px] font-semibold ${value.lunchOn ? "bg-[#6B5B2E] text-white" : "border border-[#B8A66A] bg-white text-[#6B5B2E]"}`}>
+              {value.lunchOn ? "점심시간 입력 중 (끄기)" : "점심시간 활성화"}
+            </button>
+          </div>
+          {value.lunchOn && <div className="overflow-x-auto"><div className={wide}>{strip}{slotRows("lunch")}</div></div>}
+        </div>
+      )}
+      {part === "pm" && (
+        <>
+          <div aria-label="체크 항목 합계" className="mt-2 flex flex-wrap items-center gap-1.5 rounded-lg border border-[#DCE5EA] bg-[#F5F8FA] px-2.5 py-2">
+            <span className="mr-1 text-[14px] font-semibold text-[#3B5566]">합계</span>
+            {totals.map(t => (
+              <span key={t.key} className={`rounded-md px-2 py-0.5 text-[14px] tabular-nums ${t.pink ? "bg-[#FCE8EF] text-[#8A1F44]" : "bg-[#E4F5EA] text-[#1F6B43]"}`}>
+                {t.key} <b className="font-bold">{t.n}</b>
+              </span>
+            ))}
+            <span className="ml-auto text-[14px] font-semibold tabular-nums text-[#0B5862]">환자 {count}명</span>
+          </div>
+          {pmFooter}
+        </>
+      )}
+    </div>
+  );
+
+  return (
+    <div ref={box_}>
+      <div className="mb-2.5 flex flex-wrap items-center gap-2">
+        <div role="radiogroup" aria-label="시간 간격" className="inline-flex overflow-hidden rounded-md border border-[#C9D6DE] bg-white">
+          {([30, 20] as const).map(iv => (
+            <button key={iv} type="button" role="radio" aria-checked={value.interval === iv} onClick={() => switchInterval(iv)}
+              className={`border-l border-[#C9D6DE] px-3 py-1 text-[14px] font-semibold first:border-l-0 ${value.interval === iv ? "bg-[#10263A] text-white" : "text-[#3B5566] hover:bg-[#EEF3F6]"}`}>
+              {iv}분 텀
+            </button>
+          ))}
+        </div>
+        {onLoadPrevious && (
+          <button type="button" onClick={onLoadPrevious} className="rounded-md border border-[#C9D6DE] bg-white px-3 py-1 text-[14px] font-medium hover:border-[#0E6B78]">
+            이전 제출 스케줄 불러오기
+          </button>
+        )}
+        <span className="text-[13px] text-[#6B8392]">Enter 다음 칸 · 화살표로 이동 · 스페이스바로 선택 · + 로 같은 시간 환자 추가 · 이름을 끌어서 시간 옮기기</span>
+        <span className="ml-auto rounded-full bg-[#E3F0F2] px-3 py-0.5 text-sm font-semibold tabular-nums text-[#0B5862]">환자 {count}명</span>
+      </div>
+      <div className="grid gap-3 md:grid-cols-2">
+        {column("오전", "am", "halfAm", "오전반휴")}
+        {column("오후", "pm", "halfPm", "오후반휴")}
+      </div>
+      {drag && (
+        <div aria-hidden className="pointer-events-none fixed z-50 rounded-md bg-[#0E6B78] px-2.5 py-1 text-[14px] font-semibold text-white shadow-lg" style={{ left: drag.x + 12, top: drag.y + 8 }}>
+          {drag.name}{drag.over && drag.over.t !== drag.t ? ` → ${drag.over.t}` : ""}
+        </div>
+      )}
+    </div>
+  );
+}
