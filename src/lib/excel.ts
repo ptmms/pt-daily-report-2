@@ -86,7 +86,7 @@ export function buildWorkbook(d: RangeData, from: string, to: string) {
   for (const date of datesBetween(from, to)) for (const mem of members) {
     const day = idx.get(date, mem.id);
     const has = !!(day.start || day.end || day.attendance != null);
-    if (!has && !day.board && !day.leave && !day.expected?.start && !day.expected?.end) continue;
+    if (!has && !day.board && !day.fill && !day.leave && !day.expected?.start && !day.expected?.end) continue;
     const m = metrics(day, cfg), f = fee(day, cfg), s = score(day, cfg), vals = metricVals(m, cfg);
     const memo = day.leave ? "휴가" : [
       day.expected?.start && (!day.start ? "시작 전 보고 안 보냄" : day.late?.start && "시작 전 보고 늦음"),
@@ -197,7 +197,7 @@ export async function parseWorkbook(src: File | XLSX.WorkBook, members: Member[]
       return { group: g ? s(sub) : "", items: g ? picks : s(sub) ? [s(sub)] : [], etc: s(text) };
     };
     const rx = () => {
-      const bid = /bid/i.test(s(kind)), t = bid ? "입원" as const : (!s(type) && pt(kind)) || pt(type);
+      const bid = /bid/i.test(s(kind)) && pt(type) !== "외래", t = bid ? "입원" as const : (!s(type) && pt(kind)) || pt(type);
       return { name: s(patient), type: t, days: t === "외래" ? cleanDays(value) : 0, bid, ...room() };
     };
     switch (s(item)) {
@@ -218,7 +218,7 @@ export async function parseWorkbook(src: File | XLSX.WorkBook, members: Member[]
         const reason = list(pick)[0] ?? "";
         // 예전 양식은 내용 칸에 사유를 글로 적었다.
         const known = reason || (cfg.missedReasons.includes(s(text)) ? s(text) : s(text) ? OTHER : "");
-        const bid = /bid/i.test(s(kind));
+        const bid = /bid/i.test(s(kind)) && pt(type) !== "외래"; // BID 는 입원만
         end().missed.push({ name: s(patient), type: bid ? "입원" : pt(type), bid, reason: known, etc: known === OTHER ? s(text) : "" });
         break;
       }
