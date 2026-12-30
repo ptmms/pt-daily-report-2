@@ -2,7 +2,7 @@
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { LIMIT_DEFAULT } from "../src/noshow";
 import { applyDefaults, keepDefaults, readDefaults, renewDefaults } from "./defaults";
-import { type Config, type EndReport, type Fills, type DoneRow, type Leave, type StartReport, ADMIN_VIEWS, DUTY_KEYS, FILL_KEYS, dutyId, fillId, metrics, isWorkday, meanFills, type ActivityMark, type DateRange, type JournalRepeat, type Grant, GRANTS, OTHER, activityBasis, nameKey, normalizeEnd, type Half, type View, type Views, DEFAULT_PIN, MAIN_TX, PARTS, REPORT_VIEWS, SEED_MEMBERS, VIEW_MENUS, addDays, activityProposal, carryStart, cleanIds, cleanMenuColors, cleanPrefs, cleanRepeat, cleanTotals, cleanUi, cleanViews, cleanWidth, equipUses, menuOrder, mergeConfig, normalizeStart, rangeDates, shiftMonth, storedViews, todayKst, toggleDay, viewsOf } from "../src/domain";
+import { type Config, type EndReport, type Fills, type DoneRow, type Leave, type StartReport, ADMIN_VIEWS, DUTY_KEYS, FILL_KEYS, dutyId, fillId, metrics, schedulePatients, isWorkday, meanFills, type ActivityMark, type DateRange, type JournalRepeat, type Grant, GRANTS, OTHER, activityBasis, nameKey, normalizeEnd, type Half, type View, type Views, DEFAULT_PIN, MAIN_TX, PARTS, REPORT_VIEWS, SEED_MEMBERS, VIEW_MENUS, addDays, activityProposal, carryStart, cleanIds, cleanMenuColors, cleanPrefs, cleanRepeat, cleanTotals, cleanUi, cleanViews, cleanWidth, equipUses, menuOrder, mergeConfig, normalizeStart, rangeDates, shiftMonth, storedViews, todayKst, toggleDay, viewsOf } from "../src/domain";
 import { type Env, type Me, bad, bearerToken, checkSecret, clean, describeError, hashSecret, isDate, now, rateLimited, realDate, writeSetting } from "./lib";
 import { autoTick, noshowRoutes } from "./noshow";
 import { LUNAR_YEARS, monthDays } from "../src/lunar";
@@ -1102,8 +1102,10 @@ async function readLoaded(db: D1Database, date: string, id?: number): Promise<Lo
     db.prepare("SELECT member_id, data FROM reports WHERE work_date = ? AND kind = 'start'").bind(date), db.prepare("SELECT member_id, data FROM equip_drafts WHERE work_date = ?").bind(date)])]);
   // 놓인 치료사의 보고(안 냈으면 전체스케줄에 이미 보이는 환자)에 같은 이름이 있으면 두 번 보이지 않게 뺀다. 본인이 보고를 냈으면 다른 치료사에게 옮긴 환자만 남는다.
   const has = new Set<string>(), done = new Set(sent.results.map(x => x.member_id));
-  const see = (x: { member_id: number; data: string }, all: boolean) => { for (const p of Object.values(readDraft(x.data)?.slots ?? {}).flat()) if (all || p.moved) has.add(`${x.member_id}|${nameKey(p.name)}`); };
-  sent.results.forEach(x => see(x, true)); drafts.results.forEach(x => { if (!done.has(x.member_id)) see(x, false); });
+  // 적어 둔 보고의 환자는 표에 실제로 그려지는 것만 센다. 쉬는 시간이나 닫힌 점심, 시간표에 없는 시간에 있어 보이지 않는 환자 때문에 불러온 것까지 숨기면 어디에도 나오지 않는다.
+  const see = (id: number, l: { name: string }[]) => { for (const p of l) has.add(`${id}|${nameKey(p.name)}`); };
+  sent.results.forEach(x => see(x.member_id, Object.values(readDraft(x.data)?.slots ?? {}).flat()));
+  drafts.results.forEach(x => { const s = done.has(x.member_id) ? null : readDraft(x.data); if (s) see(x.member_id, schedulePatients(s, cfg.lunch).filter(p => p.moved)); });
   return (await Promise.all(rows.map(async (r): Promise<LoadedRow[]> => {
     let d: Record<string, unknown>;
     try { d = JSON.parse(r.data); } catch { return []; }
@@ -1189,9 +1191,11 @@ app.post("/schedule/loaded", async c => {
   const b = await body(c), no = await loadedGuard(c, b.date), db = c.env.DB, date = b.date as string, ids = pickedIds(b.ids);
   if (no) return no;
   if (!ids.length) return bad(c, "불러올 직원을 골라 주세요");
-  const [m, r] = await db.batch<{ id: number; name: string; data: string }>([
+  const [m, r, q] = await db.batch<{ id: number; name: string; data: string }>([
     db.prepare("SELECT id, name, '' data FROM members WHERE active = 1"),
     db.prepare("SELECT member_id id, '' name, data FROM reports WHERE work_date = ? AND kind = 'start'").bind(date),
+    // name 자리에 고친 때를 싣는다.
+    db.prepare("SELECT member_id id, updated_at name, data FROM equip_drafts WHERE work_date = ?").bind(date),
   ]);
   const sent = new Map(r.results.map(x => [x.id, x.data])), picked = m.results.filter(x => ids.includes(x.id)), done: { name: string; n: number; from: string }[] = [], skipped: { name: string; why: string }[] = [], jobs: D1PreparedStatement[] = [];
   const lunch = (await readConfig(db)).lunch, last = await Promise.all(picked.map(x => (sent.has(x.id) ? null : pickStart(db, date, x.id, lunch))));
@@ -1201,6 +1205,10 @@ app.post("/schedule/loaded", async c => {
     if ("why" in l) { skipped.push({ name: x.name, why: l.why }); return; }
     const s = l.start, list = listOf(s, x.id);
     done.push({ name: x.name, n: list.length, from: l.from });
+    // 적어 둔 보고가 비어 있거나, 일일 보고에도 보이지 않는 시간에 같은 환자만 있으면 그것이 불러온 스케줄을 가린다. 그때만 치워서 일일 보고에도 채워지게 한다.
+    const old = q.results.find(d => d.id === x.id), s0 = old && readDraft(old.data), keys = new Set(list.map(i => nameKey(i.p.name)));
+    if (s0 && !schedulePatients({ ...s0, halfAm: false, halfPm: false }, lunch).length && Object.values(s0.slots).flat().every(p => !p.name.trim() || (!p.memo && keys.has(nameKey(p.name)))))
+      jobs.push(db.prepare("DELETE FROM equip_drafts WHERE work_date = ? AND member_id = ? AND updated_at = ?").bind(date, x.id, old!.name));
     jobs.push(db.prepare("DELETE FROM loaded_starts WHERE member_id = ? AND from_date > ?").bind(x.id, date),
       putLoaded(db, date, x.id, { interval: s.interval, lunchOn: s.lunchOn, src_date: l.from, list }, c.get("me").name));
   });
