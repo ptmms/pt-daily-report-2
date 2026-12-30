@@ -2,7 +2,7 @@
 import { type Config, type Patient, type StartReport, makeSlots, nameKey } from "./domain";
 
 /** 고정한 환자 한 명. dow 는 요일(0 = 일요일)이나 EVERY(매일), 사람마다 따로 둔다(fixed_patients). */
-export type Fixed = { dow: number; time: string; name: string; type: Patient["type"]; tx: string[]; equip?: string };
+export type Fixed = { dow: number; time: string; name: string; type: Patient["type"]; tx: string[]; equip?: string; /** 줄을 지워서 이 날부터 들어가지 않는다(fixed_ended) */ until?: string; /** 지운 때 */ ended?: string };
 /** 매일반복. 요일 자리에 이 값을 적는다 */
 export const EVERY = 7;
 /** 한 요일에 고정할 수 있는 환자 수 */
@@ -17,6 +17,9 @@ export function fixedSlot(time: string, interval: number, lunch: Config["lunch"]
 }
 /** 그 요일의 스케줄에 들어가는 고정인가 */
 export const isOn = (f: Fixed, dow: number) => f.dow === dow || f.dow === EVERY;
+/** 그날의 스케줄에 들어가는 고정인가. 지워서 끝난 것은 그 앞날까지만 들어간다. */
+export const isLive = (f: Fixed, date: string) => !f.until || date < f.until;
+export const onDay = (f: Fixed, date: string) => isOn(f, dowOf(date)) && isLive(f, date);
 /** 이 칸의 이 환자를 고정한 것 모두(요일마다 하나, 매일이면 하나) */
 export const fixedOf = (list: Fixed[], interval: number, lunch: Config["lunch"], time: string, name: string) =>
   name.trim() ? list.filter(f => nameKey(f.name) === nameKey(name) && fixedSlot(f.time, interval, lunch)?.time === time) : [];
@@ -26,10 +29,11 @@ export const fixedAt = (list: Fixed[], dow: number, interval: number, lunch: Con
 
 /**
  * from 날의 스케줄을 이어받은 s 를 date 의 요일에 맞춘다: from 요일에 고정한 환자는 빼고, date 요일에 고정한 환자를 넣는다.
+ * 지워서 끝난 고정은 넣지 않고, 지우기 전에 낸(saved) 스케줄에서 이어받은 것이면 뺀다.
  * 고정하지 않은 환자는 그대로 둔다. 다만 외래가 다른 시간에 이미 있으면 하루 두 번 나오지 않게 고정한 시간만 남긴다.
  */
-export function applyFixed(s: StartReport, from: string | null, date: string, list: Fixed[], lunch: Config["lunch"]): StartReport {
-  const old = from ? list.filter(f => isOn(f, dowOf(from))) : [], add = list.filter(f => isOn(f, dowOf(date)));
+export function applyFixed(s: StartReport, from: string | null, date: string, list: Fixed[], lunch: Config["lunch"], saved = ""): StartReport {
+  const old = from ? list.filter(f => onDay(f, from) || (isOn(f, dowOf(from)) && !!saved && saved < (f.ended ?? ""))) : [], add = list.filter(f => onDay(f, date));
   if (!old.length && !add.length) return s;
   const at = (l: Fixed[]) => l.map(f => ({ key: nameKey(f.name), time: fixedSlot(f.time, s.interval, lunch)?.time, f })), gone = at(old);
   // 같은 칸에 요일로도 매일로도 고정되어 있으면 한 번만 넣는다.
@@ -49,7 +53,21 @@ export function applyFixed(s: StartReport, from: string | null, date: string, li
   return { ...s, lunchOn, slots };
 }
 
-/** 고정한 환자의 줄을 고치거나 끌어 옮겼으면, 고정한 내용도 따라 바꿀 것들. 지운 줄은 고정을 그대로 둔다. */
+/** 시작 전 보고에서 t 칸의 name 을 지울 때 함께 끝낼 고정. 그 칸에 고정한 것은 모든 요일, 이날 다른 칸에 그 환자가 없으면 다른 시간의 고정까지 끝낸다. list 는 이날 살아 있는 것만. */
+export function endedBy(list: Fixed[], date: string, s: StartReport, lunch: Config["lunch"], t: string, name: string): Fixed[] {
+  const key = nameKey(name), all = list.filter(f => key && nameKey(f.name) === key), here = fixedOf(all, s.interval, lunch, t, name);
+  if (!here.length && !all.some(f => onDay(f, date))) return [];
+  return Object.entries(s.slots).some(([x, l]) => x !== t && l.some(p => nameKey(p.name) === key)) ? here : all;
+}
+/** 뒷날(date)에 미리 채워 둔 스케줄에서 끝낸 고정(gone)으로 들어간 환자를 뺀다. 뺄 것이 없으면 null. */
+export function dropFixed(s: StartReport, date: string, gone: Fixed[], lunch: Config["lunch"]): StartReport | null {
+  const at = gone.filter(f => isOn(f, dowOf(date))).map(f => `${fixedSlot(f.time, s.interval, lunch)?.time}|${nameKey(f.name)}`);
+  let hit = false;
+  const slots = Object.fromEntries(Object.entries(s.slots).map(([t, l]) => [t, l.filter(p => { const no = at.includes(`${t}|${nameKey(p.name)}`); hit ||= no; return !no; })]));
+  return hit ? { ...s, slots } : null;
+}
+
+/** 고정한 환자의 줄을 고치거나 끌어 옮겼으면, 고정한 내용도 따라 바꿀 것들. list 는 이날 살아 있는 것만. */
 export function followFixed(list: Fixed[], dow: number, before: StartReport, after: StartReport, lunch: Config["lunch"]): { from: Fixed; to: Fixed }[] {
   if (before.interval !== after.interval) return [];
   const row = (s: StartReport, t: string, key: string) => s.slots[t]?.find(p => nameKey(p.name) === key);
@@ -60,6 +78,6 @@ export function followFixed(list: Fixed[], dow: number, before: StartReport, aft
     const moved = stay ? undefined : Object.keys(after.slots).find(x => n(after, x) > n(before, x)), p = stay ?? (moved && row(after, moved, key));
     if (!p) return [];
     const same = p.type === was.type && p.equip === was.equip && p.tx.join() === was.tx.join();
-    return same && !moved ? [] : [{ from: f, to: { dow: f.dow, time: moved ?? f.time, name: f.name, type: p.type, tx: p.tx, ...(p.equip ? { equip: p.equip } : {}) } }];
+    return same && !moved ? [] : [{ from: f, to: { dow: f.dow, time: moved ?? f.time, name: f.name, type: p.type, tx: p.tx, ...(p.equip ? { equip: p.equip } : {}), ...(f.until ? { until: f.until, ended: f.ended } : {}) } }];
   });
 }

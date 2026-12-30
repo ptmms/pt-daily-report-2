@@ -6,7 +6,7 @@ import { type Config, type EndReport, type Fills, type DoneRow, type Leave, type
 import { type Env, type Me, bad, bearerToken, checkSecret, clean, describeError, hashSecret, isDate, now, rateLimited, realDate, writeSetting } from "./lib";
 import { autoTick, noshowRoutes } from "./noshow";
 import { LUNAR_YEARS, monthDays } from "../src/lunar";
-import { EVERY, FIXED_MAX, type Fixed, applyFixed, dowOf, isOn } from "../src/fixed";
+import { EVERY, FIXED_MAX, type Fixed, applyFixed, dropFixed, onDay } from "../src/fixed";
 import { type Loaded, type LoadedItem, addLoaded, cleanLoaded, followLoaded, listOf, turnLoaded } from "../src/lib/schedule";
 import { type DischargeStat, type StayStat, dischargeStats, stayStats, stayWindow } from "../src/stay";
 import { saturdayRoutes } from "./saturday";
@@ -792,29 +792,57 @@ async function lastStart(db: D1Database, id: number) {
 
 // 「고정」한 환자(src/fixed.ts). 본인의 것만 읽고 고친다.
 async function readFixed(db: D1Database, id: number): Promise<Fixed[]> {
-  const { results } = await db.prepare("SELECT dow, time, name, type, tx, equip FROM fixed_patients WHERE member_id = ? ORDER BY dow, time, updated_at").bind(id).all<{ dow: number; time: string; name: string; type: string; tx: string; equip: string }>();
-  return results.map(({ equip, ...r }) => { let tx: unknown = []; try { tx = JSON.parse(r.tx); } catch { /* 못 읽는 값은 비운다 */ } return { ...r, type: r.type as Fixed["type"], tx: Array.isArray(tx) ? tx.map(String) : [], ...(equip ? { equip } : {}) }; });
+  const { results } = await db.prepare(`SELECT dow, time, name, type, tx, equip, '' until, '' ended, updated_at FROM fixed_patients WHERE member_id = ?1
+    UNION ALL SELECT dow, time, name, type, tx, equip, until, ended_at, ended_at FROM fixed_ended WHERE member_id = ?1 ORDER BY dow, time, updated_at`).bind(id).all<{ dow: number; time: string; name: string; type: string; tx: string; equip: string; until: string; ended: string; updated_at?: string }>();
+  return results.map(({ equip, until, ended, updated_at: _, ...r }) => { let tx: unknown = []; try { tx = JSON.parse(r.tx); } catch { /* 못 읽는 값은 비운다 */ } return { ...r, type: r.type as Fixed["type"], tx: Array.isArray(tx) ? tx.map(String) : [], ...(equip ? { equip } : {}), ...(until ? { until, ended } : {}) }; });
+}
+/** 고정을 끝낸 날(date) 뒤로 미리 채워 둔 것에서도 그 환자를 뺀다: 아직 안 낸 날의 적어 둔 보고와, 불러온 스케줄의 본인 칸. 이미 낸 보고는 바꾸지 않는다. */
+async function clearEnded(db: D1Database, id: number, date: string, gone: Fixed[], t: string) {
+  const [cfg, [d, l]] = await Promise.all([readConfig(db), db.batch<{ day: string; data: string }>([
+    db.prepare("SELECT work_date day, data FROM equip_drafts d WHERE member_id = ?1 AND work_date > ?2 AND NOT EXISTS (SELECT 1 FROM reports r WHERE r.work_date = d.work_date AND r.member_id = ?1 AND r.kind = 'start')").bind(id, date),
+    db.prepare("SELECT from_date day, data FROM loaded_starts WHERE member_id = ? AND from_date >= ? AND data IS NOT NULL").bind(id, date)])]);
+  const jobs = d.results.flatMap(x => { const s = readDraft(x.data), next = s && dropFixed(s, x.day, gone, cfg.lunch); return next ? [putDraft(db, x.day, id, JSON.stringify(normalizeStart(next)), t)] : []; });
+  for (const x of l.results) {
+    let v: Record<string, unknown>;
+    try { v = JSON.parse(x.data); } catch { continue; }
+    const list = cleanLoaded(v?.list), own = list.filter(i => i.member === id), slots: StartReport["slots"] = {};
+    for (const i of own) (slots[i.time] ??= []).push(i.p);
+    const next = dropFixed({ interval: v?.interval === 20 ? 20 : 30, halfAm: false, halfPm: false, lunchOn: !!v?.lunchOn, slots }, x.day, gone, cfg.lunch);
+    if (next) jobs.push(db.prepare("UPDATE loaded_starts SET data = ?, updated_at = ? WHERE member_id = ? AND from_date = ?").bind(JSON.stringify({ ...v, list: [...listOf(next, id), ...list.filter(i => i.member !== id)] }), t, id, x.day));
+  }
+  if (jobs.length) await db.batch(jobs);
 }
 app.get("/reports/fixed", async c => c.json({ fixed: await readFixed(c.env.DB, c.get("me").id) }));
-/** remove 를 풀고 add 를 고정한다(옮기거나 고친 것은 둘 다 온다. 하나이거나 여러 개. dow 7 은 매일). 한 건씩 바꾸므로 다른 화면에서 고정한 것을 지우지 않는다. */
+/** remove 를 풀고 add 를 고정한다(옮기거나 고친 것은 둘 다 온다. 하나이거나 여러 개. dow 7 은 매일). 한 건씩 바꾸므로 다른 화면에서 고정한 것을 지우지 않는다. end 는 시작 전 보고에서 줄을 지운 것: date 부터 들어가지 않게 끝낸다. */
 app.put("/reports/fixed", async c => {
   const b = await body(c), db = c.env.DB, id = c.get("me").id;
   const key = (v: unknown) => {
     const x = (v ?? {}) as Record<string, unknown>, dow = Number(x.dow), time = clean(x.time, 5), name = clean(x.name, 60);
     return Number.isInteger(dow) && dow >= 0 && dow <= EVERY && /^([01]\d|2[0-3]):[0-5]\d$/.test(time) && name ? { dow, time, name, x } : null;
   };
-  const all = (v: unknown) => (Array.isArray(v) ? v : v ? [v] : []), offs = all(b.remove).map(key), ons = all(b.add).map(key);
-  if ([...offs, ...ons].some(x => !x) || !(offs.length + ons.length) || offs.length + ons.length > 32) return bad(c, "고정할 환자를 확인해 주세요");
+  const all = (v: unknown) => (Array.isArray(v) ? v : v ? [v] : []), offs = all(b.remove).map(key), ons = all(b.add).map(key), ends = all(b.end).map(key), t = now(), date = b.date as string;
+  if ([...offs, ...ons, ...ends].some(x => !x) || !(offs.length + ons.length + ends.length) || offs.length + ons.length > 32 || ends.length > 64) return bad(c, "고정할 환자를 확인해 주세요");
+  if (ends.length && (!realDate(date) || date < todayKst() || date > addDays(todayKst(), 366))) return bad(c, "날짜를 골라 주세요");
+  const until = (x: Record<string, unknown>) => (realDate(x.until) ? String(x.until) : "");
   for (const on of ons) {
     if (offs.some(x => x!.dow === on!.dow)) continue;
     const n = await db.prepare("SELECT COUNT(*) AS n FROM fixed_patients WHERE member_id = ? AND dow = ?").bind(id, on!.dow).first<{ n: number }>();
     if ((n?.n ?? 0) >= FIXED_MAX) return bad(c, `${on!.dow === EVERY ? "매일반복은" : "한 요일에"} ${FIXED_MAX}명까지 고정할 수 있어요`);
   }
+  const drop = (table: "fixed_patients" | "fixed_ended", x: { dow: number; time: string; name: string }) => db.prepare(`DELETE FROM ${table} WHERE member_id = ? AND dow = ? AND time = ? AND name = ?`).bind(id, x.dow, x.time, x.name);
+  const gone = ends.length ? (await readFixed(db, id)).filter(f => ends.some(x => x!.dow === f.dow && x!.time === f.time && x!.name === f.name)) : [];
   await db.batch([
-    ...offs.map(off => db.prepare("DELETE FROM fixed_patients WHERE member_id = ? AND dow = ? AND time = ? AND name = ?").bind(id, off!.dow, off!.time, off!.name)),
-    ...ons.map(o => o!).map(on => db.prepare("INSERT OR REPLACE INTO fixed_patients (member_id, dow, time, name, type, tx, equip, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-      .bind(id, on.dow, on.time, on.name, on.x.type === "외래" || on.x.type === "입원" ? on.x.type : "", JSON.stringify(MAIN_TX.filter(t => Array.isArray(on.x.tx) && (on.x.tx as unknown[]).includes(t))), clean(on.x.equip, 40), now())),
+    ...(ends.length ? [db.prepare("DELETE FROM fixed_ended WHERE member_id = ? AND until < ?").bind(id, addDays(todayKst(), -90))] : []),
+    ...gone.flatMap(f => [
+      db.prepare(`INSERT INTO fixed_ended (member_id, dow, time, name, type, tx, equip, until, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(member_id, dow, time, name) DO UPDATE SET until = MIN(until, excluded.until), ended_at = excluded.ended_at`).bind(id, f.dow, f.time, f.name, f.type, JSON.stringify(f.tx), f.equip ?? "", date, t),
+      drop("fixed_patients", f)]),
+    ...offs.flatMap(off => [drop("fixed_patients", off!), drop("fixed_ended", off!)]),
+    ...ons.map(o => o!).filter(on => !until(on.x)).map(on => drop("fixed_ended", on)),
+    ...ons.map(o => o!).map(on => (until(on.x) ? db.prepare("INSERT OR REPLACE INTO fixed_ended (member_id, dow, time, name, type, tx, equip, ended_at, until) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)") : db.prepare("INSERT OR REPLACE INTO fixed_patients (member_id, dow, time, name, type, tx, equip, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"))
+      .bind(id, on.dow, on.time, on.name, on.x.type === "외래" || on.x.type === "입원" ? on.x.type : "", JSON.stringify(MAIN_TX.filter(t => Array.isArray(on.x.tx) && (on.x.tx as unknown[]).includes(t))), clean(on.x.equip, 40), t, ...(until(on.x) ? [until(on.x)] : []))),
   ]);
+  if (gone.length) await clearEnded(db, id, date, gone, t);
   return c.json({ fixed: await readFixed(db, id) });
 });
 
@@ -1016,7 +1044,7 @@ app.get("/schedule/bases", async c => {
   const all = await canEditAll(c), lunch = (await readConfig(db)).lunch;
   const { results } = await db.prepare(`SELECT id FROM members m WHERE active = 1 ${all ? "" : "AND id = ?2"} AND NOT EXISTS (SELECT 1 FROM reports WHERE work_date = ?1 AND member_id = m.id AND kind = 'start')`).bind(...(all ? [date] : [date, me])).all<{ id: number }>();
   const rows = date >= todayKst() ? await readLoaded(db, date) : [];
-  return c.json({ bases: await Promise.all(results.map(async x => { const l = rows.length ? await loadedStart(db, date, x.id, rows) : null; if (l) return { member_id: x.id, data: l }; const [r, fixed] = await Promise.all([lastStart(db, x.id), readFixed(db, x.id)]); return { member_id: x.id, data: (r || fixed.length) && date >= todayKst() ? applyFixed(carryStart(r?.data), r ? String((r as { work_date?: unknown }).work_date) : null, date, fixed, lunch) : null }; })) });
+  return c.json({ bases: await Promise.all(results.map(async x => { const l = rows.length ? await loadedStart(db, date, x.id, rows) : null; if (l) return { member_id: x.id, data: l }; const [r, fixed] = await Promise.all([lastStart(db, x.id), readFixed(db, x.id)]); return { member_id: x.id, data: (r || fixed.length) && date >= todayKst() ? applyFixed(carryStart(r?.data), r ? String((r as { work_date?: unknown }).work_date) : null, date, fixed, lunch, String((r as { saved_at?: unknown } | null)?.saved_at ?? "")) : null }; })) });
 });
 /**
  * 바꾼 사람들의 시작 전 보고를 한 번에 저장한다(다른 치료사에게 옮기면 두 건, 엑셀을 올리면 하루치 여러 건). base 는 화면이 읽었던 updated_at 이고 보고가 없었으면 빈 값이다.
@@ -1094,8 +1122,8 @@ async function loadedStart(db: D1Database, date: string, id: number, rows?: Load
 }
 /** 마지막에 낸 스케줄에 그날 요일의 고정 환자를 맞춘 것. 낸 적도 고정도 없으면 null. */
 async function freshStart(db: D1Database, date: string, id: number, lunch: Config["lunch"]): Promise<{ start: StartReport; from: string } | null> {
-  const [r, fixed] = await Promise.all([lastStart(db, id) as Promise<{ work_date?: unknown; data?: unknown } | null>, readFixed(db, id)]), from = r ? String(r.work_date ?? "") : "";
-  return r || fixed.some(f => isOn(f, dowOf(date))) ? { start: applyFixed(carryStart(r?.data), from || null, date, fixed, lunch), from } : null;
+  const [r, fixed] = await Promise.all([lastStart(db, id) as Promise<{ work_date?: unknown; data?: unknown; saved_at?: unknown } | null>, readFixed(db, id)]), from = r ? String(r.work_date ?? "") : "";
+  return r || fixed.some(f => onDay(f, date)) ? { start: applyFixed(carryStart(r?.data), from || null, date, fixed, lunch, String(r?.saved_at ?? "")), from } : null;
 }
 /** 그날부터 없앤다. 그날 이어지고 있던 것만 끝내고, 뒷날에 새로 불러온 것은 그대로 둔다. */
 const endLoaded = (db: D1Database, date: string, id: number, by = "") => db.prepare(`INSERT INTO loaded_starts (member_id, from_date, data, src_date, edited_by, updated_at)

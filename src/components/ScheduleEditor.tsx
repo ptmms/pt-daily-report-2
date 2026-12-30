@@ -20,7 +20,7 @@ const Bar = ({ hide }: { hide?: boolean }) => <span className={`h-4 self-center 
 const HELP = { pin: "한 번 누르면 해당요일마다, 한 번 더 누르면 매일 스케줄을 반복합니다. 또 누르면 해제됩니다", equip: "전체스케줄에 자동 반영됩니다", missed: "업무마감보고에 자동 반영됩니다" };
 /** 어느 요일에(days) 또는 매일(daily) 고정했는가 */
 export type PinState = { days: number[]; daily: boolean };
-/** 고정: 고른 요일마다나 매일 저절로 들어갈 환자. dow 는 보고 있는 날의 요일. removed 는 고정한 환자의 줄을 지웠을 때 부른다. */
+/** 고정: 고른 요일마다나 매일 저절로 들어갈 환자. dow 는 보고 있는 날의 요일. removed 는 환자의 줄을 지웠을 때 부른다(고정도 함께 끝난다). */
 type Pin = { locked: boolean; dow: number; of: (t: string, name: string) => PinState; set: (t: string, p: Patient, to: PinState) => void; rename: (t: string, was: string, name: string) => void; removed: (t: string, name: string) => void };
 /** 요일 메뉴에 늘어놓는 순서 */
 const DAYS = [1, 2, 3, 4, 5, 6, 0];

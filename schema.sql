@@ -308,6 +308,20 @@ CREATE TABLE IF NOT EXISTS equip_drafts (
   PRIMARY KEY (work_date, member_id)
 );
 
+-- 시작 전 보고에서 지워서 끝난 고정. until 날부터 들어가지 않는다. 지우기 전에(ended_at) 낸 스케줄을 이어받을 때도 이것으로 뺀다.
+CREATE TABLE IF NOT EXISTS fixed_ended (
+  member_id INTEGER NOT NULL,
+  dow INTEGER NOT NULL,
+  time TEXT NOT NULL,
+  name TEXT NOT NULL,
+  type TEXT NOT NULL DEFAULT '',
+  tx TEXT NOT NULL DEFAULT '[]',
+  equip TEXT NOT NULL DEFAULT '',
+  until TEXT NOT NULL,
+  ended_at TEXT NOT NULL,
+  PRIMARY KEY (member_id, dow, time, name)
+);
+
 -- 시작 전 보고에서 「고정」한 환자. 그 요일(dow, 0 = 일요일)마다 그 사람의 스케줄에 저절로 들어간다. tx 는 JSON 목록.
 CREATE TABLE IF NOT EXISTS fixed_patients (
   member_id INTEGER NOT NULL,
