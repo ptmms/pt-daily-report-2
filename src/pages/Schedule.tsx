@@ -69,7 +69,7 @@ const typeTone = (p: Patient) => (p.type === "입원" ? "border-[#8FB6DD] bg-[#E
 
 /** 전체스케줄. 치료사들이 낸 시작 전 보고를 가로 치료사, 세로 시간으로 한꺼번에 본다. 일일 보고와 같은 자료라 어느 쪽에서 고쳐도 같이 바뀐다. */
 export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해진 날만 그릴 때 */ fixed?: string }) {
-  const { me, today, config, can, ui, saveUi } = useSession(), canReport = can("report");
+  const { me, leader, today, config, can, ui, saveUi } = useSession(), canReport = can("report");
   const [date, setDate] = useState(fixed ?? today);
   const [data, setData] = useState<{ date: string; d: DayData } | null>(null);
   const [part, setPart] = useState("");
@@ -86,6 +86,14 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
   // 장비사용 창을 켜고 끈다. 이 브라우저에 기억한다.
   const gearOn = ui.gear !== false;
   const toggleGear = () => saveUi({ gear: !gearOn });
+  /** 「미실시 팀장만 보기」. 브라우저가 아니라 서버에 적어 모든 PC 에 함께 적용한다. */
+  async function toggleMiss() {
+    if (!data) return;
+    const on = !data.d.missOnly;
+    setBusy(true); setMsg({});
+    try { await api("/api/schedule/miss-only", { method: "PUT", json: { on } }); await load(); setMsg({ ok: on ? "미실시 표시를 팀장만 봐요" : "미실시 표시를 전체스케줄을 보는 모두가 봐요" }); }
+    catch (e) { setMsg({ error: (e as Error).message }); } finally { setBusy(false); }
+  }
   const [shared, setShared] = useState<{ gear: string; users: GearUser[]; go: () => void } | null>(null);
   const all = !!data?.d.all;
   const box = useRef<HTMLDivElement>(null), page = useRef<HTMLElement>(null);
@@ -502,13 +510,14 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
   /** 치료사마다 정한 색(휴가와 같다) */
   const colors = useMemo(() => personColors([...(data?.d.members ?? []), ...(data?.d.away ?? [])].sort((a, b) => (a.sort ?? 0) - (b.sort ?? 0) || a.id - b.id), config.personColors), [data, config.personColors]);
   /** 「번호|이름」 마다 마감 보고에 적힌 미실시 인원 */
-  const missEnd = useMemo(() => { const m = new Map<string, number>(); for (const x of data?.date === date ? data.d.missed : []) { const k = `${x.member_id}|${nameKey(x.name)}`; m.set(k, (m.get(k) ?? 0) + x.n); } return m; }, [data, date]);
+  const missEnd = useMemo(() => { const m = new Map<string, number>(); for (const x of (data?.date === date && data.d.missed) || []) { const k = `${x.member_id}|${nameKey(x.name)}`; m.set(k, (m.get(k) ?? 0) + x.n); } return m; }, [data, date]);
   /** 다른 치료사에게서 옮겨 온 환자의 원래 치료사. 불러온 스케줄은 그 스케줄의 주인이다. */
   const cameFrom = (c: Col, p: Patient, i: number) => { const id = i >= LOAD ? loads[i - LOAD]?.row.member_id : p.home; return id === undefined || id === c.m.id ? undefined : everyone.find(x => x.m.id === id)?.m; };
   /** 이름 앞의 성. 보여 주기만 하고 이름에는 넣지 않는다. */
   const surname = (m: Member | undefined) => m && <span data-home={m.id} data-xl="skip" className="mr-0.5 shrink-0 rounded-[3px] bg-white px-[2px] text-[0.86em] font-extrabold leading-[1.25] tracking-normal" style={{ color: colors.get(m.id) }}>{m.name.slice(0, 1)}</span>;
   /** 미실시로 적힌 환자인가. 시작 전 보고의 체크와 마감 보고의 미실시 환자를 함께 본다. 하루 두 번 가운데 한 번만 안 한 것을 마감 보고에만 적었으면 어느 시간인지 알 수 없어 둘 다 표시하고 알려 준다. */
   const missNote = (c: Col, p: Patient): string => {
+    if (!data?.d.missed) return "";
     if (p.missed) return "미실시";
     const id = `${c.m.id}|${nameKey(p.name)}`, n = missEnd.get(id);
     if (!n) return "";
@@ -589,6 +598,10 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
         <div role="group" aria-label="외래·입원" className="inline-flex overflow-hidden rounded-md border border-[#C9D6DE]">
           {KINDS.map(([k, l]) => <button key={l} type="button" aria-pressed={kind === k} onClick={() => setKind(k)} className={`whitespace-nowrap border-l border-[#C9D6DE] px-3 py-1 text-[14px] font-medium first:border-l-0 ${kind === k ? (k === "외래" ? "bg-[#174A8B] text-white" : k === "입원" ? "bg-[#2C5F9E] text-white" : "bg-[#10263A] text-white") : "bg-white text-[#3B5566] hover:bg-[#EEF3F6]"}`}>{l}</button>)}
         </div>
+        {leader && !fixed && data && <button type="button" data-xl="skip" role="switch" aria-checked={data.d.missOnly} disabled={busy} onClick={toggleMiss} title="켜면 이름 앞의 빨간 「미」를 팀장만 봐요. 끄면 전체스케줄을 보는 모두에게 보여요. 모든 PC에 함께 적용돼요"
+          className={`inline-flex items-center gap-2 rounded-md border px-3 py-1 text-[14px] font-medium disabled:opacity-50 ${data.d.missOnly ? "border-[#D92D20] bg-[#FFF5F4] text-[#8F1D14]" : "border-[#C9D6DE] bg-white text-[#5B7180] hover:border-[#D92D20]"}`}>
+          미실시 팀장만 보기<span aria-hidden className={`relative h-4 w-7 rounded-full transition-colors ${data.d.missOnly ? "bg-[#D92D20]" : "bg-[#C9D6DE]"}`}><i className={`absolute top-0.5 h-3 w-3 rounded-full bg-white transition-[left] ${data.d.missOnly ? "left-3.5" : "left-0.5"}`} /></span>
+        </button>}
         <span className="flex items-center gap-1.5 text-[13px]"><i className="h-3 w-4 rounded-sm border border-[#2B63AB] bg-[#8FBCEC]" />외래<i className="ml-1.5 h-3 w-4 rounded-sm border border-[#8FB6DD] bg-[#E9F2FC]" />입원<i className={`ml-1.5 h-3 w-6 rounded-sm border border-[#8FB6DD] bg-[#E9F2FC] ${CPT}`} />CPT{loads.length > 0 && <><i className={`ml-1.5 h-3 w-4 rounded-sm border bg-white ${LOADED}`} />불러온 스케줄</>}{gears.length > 0 && <><i className="ml-3 h-3 w-4 rounded-sm border border-[#3F8E5C] bg-[#93D3A7]" />장비 외래<i className="ml-1.5 h-3 w-4 rounded-sm border border-[#A9D3B6] bg-[#E3F5E8]" />장비 입원</>}</span>
         <span data-xl="skip" className="text-[13px] text-[#7C93A2]">{cols.some(c => c.can) ? <>{all ? "" : "내 "}환자를 누르면 고치거나 지우고, 끌면 옮겨요. <b className="text-[#1F7A45]">Ctrl</b> 을 누르고 끌면 복사, <b className="text-[#A8620F]">Alt</b> 를 누르고 끌면 확장이에요. 빈 칸은 눌러서 넣어요. 바로 저장되고 시작 전 보고에도 반영돼요(확장은 빼고).{all ? "" : " 다른 치료사의 환자는 볼 수만 있어요."}</> : "읽기만 할 수 있어요."}</span>
       </div>
@@ -633,7 +646,7 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
                   const at = gearSpots.get(e.id)!.get(u), pair = at ? at.span < at.n : beside(u, here), anchor = min(u.time);
                   if (anchor < m || anchor >= m + 30) return null;
                   const bare = isWide(u, m), late = anchor !== m && <span className={`${pair ? "ml" : "mr"}-0.5 text-[10px] font-normal tabular-nums text-[#5B7180]`}>{u.time.slice(3)}분</span>;
-                  const miss = missNote(u.c, u.p), mark = missMark(miss), text = pair ? <>{mark}{u.p.name}<span className="inline-block whitespace-nowrap">/{u.c.m.name.slice(0, 1)}{late}</span></> : <>{late}{mark}{u.p.name}/{u.c.m.name.slice(0, 1)}</>, title = `${u.to - u.from > u.c.start.interval ? `${hm(u.from)}~${hm(u.to)}` : u.time} ${e.name} ${u.p.name} (${[u.c.m.name, u.p.type].filter(Boolean).join(", ")})${u.clash ? "\n같은 시간에 이 장비를 쓰는 환자가 또 있어요" : ""}${miss ? `\n${miss} 환자예요` : ""}${u.waiting ? "\n아직 제출하지 않은 시작 전 보고의 환자예요" : ""}`, id = `${u.c.m.id}|${u.time}|${u.i}|${u.waiting}`;
+                  const miss = missNote(u.c, u.p), mark = missMark(miss), text = pair ? <>{mark}{u.p.name}<span className="inline-block whitespace-nowrap">/{u.c.m.name.slice(0, 1)}{late}</span></> : <>{late}{mark}{u.p.name}/{u.c.m.name.slice(0, 1)}</>, title = `${u.to - u.from > u.c.start.interval ? `${hm(u.from)}~${hm(u.to)}` : u.time} ${e.name} ${u.p.name} (${[u.c.m.name, u.p.type].filter(Boolean).join(", ")})${u.clash ? "\n같은 시간에 이 장비를 쓰는 환자가 또 있어요" : ""}${miss ? `\n${miss} 환자예요` : u.p.missed ? "\n미실시로 체크한 환자예요" : ""}${u.waiting ? "\n아직 제출하지 않은 시작 전 보고의 환자예요" : ""}`, id = `${u.c.m.id}|${u.time}|${u.i}|${u.waiting}`;
                   const cls = `relative block w-full min-w-0 rounded border text-center font-semibold ${pair ? "break-all py-px text-[12px] leading-[1.35] tracking-tight" : `${at ? "" : "col-span-2"} truncate px-1 text-[13px] leading-5`} ${u.waiting ? "border-dashed" : ""} ${gearTone(u.p.type)} ${u.clash && !bare ? CLASH : ""} ${isCpt(u.p.name) && !bare ? CPT : ""} ${bare ? "border-transparent! bg-transparent!" : ""}`, spot = { member: u.c.m.id, time: u.time, i: u.i };
                   return u.c.can ? <button key={id} type="button" data-chip={`g${Object.values(spot).join("|")}`} data-tip={title} aria-label={`${title.split("\n")[0]} 고치기`} style={laneAt(at)} onPointerDown={ev => grab(ev, spot, u.p, u.c)}
                     onClick={() => { if (!dragged.current) setEdit({ from: spot, to: spot, patient: u.p, gear: e.id }); }}

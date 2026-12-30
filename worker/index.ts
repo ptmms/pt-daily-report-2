@@ -1015,7 +1015,7 @@ app.get("/schedule", async c => {
   const date = c.req.query("date");
   if (!c.get("views").includes("schedule")) return bad(c, "전체스케줄 보기 권한이 없어요", 403);
   if (!isDate(date)) return bad(c, "날짜를 골라 주세요");
-  const db = c.env.DB, cfg = await readConfig(db), [m, r, l, h, e, q, z] = await db.batch([
+  const db = c.env.DB, cfg = await readConfig(db), [m, r, l, h, e, q, z, w] = await db.batch([
     db.prepare("SELECT id, name, part, role, sort FROM members WHERE active = 1 ORDER BY sort, id"),
     db.prepare("SELECT member_id, data, submitted_at, updated_at, edited_by FROM reports WHERE work_date = ? AND kind = 'start'").bind(date),
     db.prepare("SELECT id, member_id, start_date, end_date, updated_at FROM leaves WHERE start_date <= ? AND end_date >= ?").bind(date, date),
@@ -1023,9 +1023,12 @@ app.get("/schedule", async c => {
     db.prepare("SELECT id, text FROM team_events WHERE start_date <= ? AND end_date >= ? ORDER BY id").bind(date, date),
     db.prepare("SELECT member_id, data, updated_at FROM equip_drafts WHERE work_date = ?").bind(date),
     db.prepare("SELECT member_id, CASE WHEN json_valid(data) THEN json_extract(data, '$.missed') END missed FROM reports WHERE work_date = ? AND kind = 'end'").bind(date),
+    db.prepare("SELECT value FROM app_config WHERE key = 'miss_all'"),
   ]);
+  // 「미실시 팀장만 보기」. 처음에는 켜져 있고, 팀장이 끄면(miss_all = 1) 모두에게 보인다. 켜져 있으면 팀장이 아닌 사람에게는 보내지도 않는다.
+  const missOnly = (w.results as { value: string }[])[0]?.value !== "1", seeMissed = c.get("leader") || !missOnly;
   // 마감 보고의 미실시 환자. 이름과 인원(BID 는 2)만 주고 사유는 주지 않는다.
-  const missed = (z.results as { member_id: number; missed: string | null }[]).flatMap(x => {
+  const missed = !seeMissed ? null : (z.results as { member_id: number; missed: string | null }[]).flatMap(x => {
     let l: unknown = null;
     try { l = JSON.parse(x.missed ?? "null"); } catch { /* 못 읽는 보고는 건너뛴다 */ }
     return normalizeEnd({ missed: l } as never).missed.filter(y => y.name.trim()).map(y => ({ member_id: x.member_id, name: y.name.trim(), n: y.bid ? 2 : 1 }));
@@ -1046,7 +1049,14 @@ app.get("/schedule", async c => {
     const memo = new Map((q.results as { member_id: number; data: string }[]).flatMap(x => Object.values(readDraft(x.data)?.slots ?? {}).flat().flatMap(p => (p.memo?.trim() ? [[`${x.member_id}|${nameKey(p.name)}`, p.memo] as const] : []))));
     for (const x of loaded) for (const i of x.list) { const m = memo.get(`${i.member}|${nameKey(i.p.name)}`); if (m) i.p = { ...i.p, memo: m }; }
   }
-  return c.json({ missed, loaded: loaded.map(({ hid: _, done: __, only: ___, ...x }) => x), members, away: everyone.filter(hidden), drafts, reports: (r.results as Record<string, unknown>[]).map(parseRow), leaves: l.results, halves: h.results, events: e.results, all });
+  return c.json({ missed, missOnly, loaded: loaded.map(({ hid: _, done: __, only: ___, ...x }) => x), members, away: everyone.filter(hidden), drafts, reports: (r.results as Record<string, unknown>[]).map(parseRow), leaves: l.results, halves: h.results, events: e.results, all });
+});
+/** 「미실시 팀장만 보기」를 켜고 끈다. 모든 PC 에 함께 적용된다. */
+app.put("/schedule/miss-only", leaderOnly, async c => {
+  const on = (await body(c)).on;
+  if (typeof on !== "boolean") return bad(c, "잘못된 요청이에요");
+  await c.env.DB.prepare("INSERT INTO app_config (key, value, updated_at) VALUES ('miss_all', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at").bind(on ? "0" : "1", now()).run();
+  return c.json({ missOnly: on });
 });
 /** 아직 시작 전 보고를 내지도 적지도 않은 사람의 처음 내용(마지막에 낸 스케줄). 장비사용의 빈 칸에 넣을 때, 일일 보고를 열었을 때와 같은 내용에서 시작한다. */
 app.get("/schedule/bases", async c => {
