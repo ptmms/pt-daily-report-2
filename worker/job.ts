@@ -7,12 +7,37 @@ import { type Env, bad, clean, isDate, now, realDate } from "./lib";
 const body = async (c: Context) => (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
 const idOf = (c: Context) => Number(c.req.param("id"));
 
+const yearNow = () => Number(todayKst().slice(0, 4));
+/**
+ * 해가 바뀌고 처음 열거나 고치기 전에, 지금 직무를 지난해의 기록(job_past)으로 남긴다. 올해 것은 그 내용에서 이어서 고친다.
+ * app_config 의 job_year 는 job_duties 가 어느 해의 것인지. 처음이면 올해 전에 적은 것이 있는지로 정한다. 시계가 잘못되어 해가 뒤로 가도 남긴 기록은 바꾸지 않는다.
+ */
+export async function rollJobs(db: D1Database, year = yearNow()): Promise<void> {
+  const start = `${year - 1}-12-31T15:00:00.000Z`, [k, o] = await db.batch<{ v: string }>([db.prepare("SELECT value v FROM app_config WHERE key = 'job_year'"), db.prepare("SELECT updated_at v FROM job_duties WHERE updated_at < ? LIMIT 1").bind(start)]);
+  const had = Number(k.results[0]?.v) || (o.results.length ? year - 1 : 0);
+  if (Number(k.results[0]?.v) >= year) return;
+  await db.batch([
+    ...(had ? [db.prepare("INSERT OR IGNORE INTO job_past (year, id, member_id, kind, text) SELECT ?1, id, member_id, kind, text FROM job_duties WHERE updated_at < ?2 AND NOT EXISTS (SELECT 1 FROM app_config WHERE key = 'job_year' AND CAST(value AS INTEGER) >= ?3)").bind(had, start, year)] : []),
+    db.prepare("INSERT INTO app_config (key, value, updated_at) VALUES ('job_year', ?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at WHERE CAST(value AS INTEGER) < CAST(excluded.value AS INTEGER)").bind(String(year), now()),
+  ]);
+}
+
 export function jobRoutes() {
   const app = new Hono<Env>();
+  // 어느 길로 들어와도(보기, 넣기, 고치기, 엑셀) 지난해 것을 먼저 남긴다.
+  app.use("*", async (c, next) => { await rollJobs(c.env.DB); await next(); });
+  /** 지난 년도의 기록. 보는 범위는 올해 것과 같다: 본인 것만, 팀장은 모두. */
+  app.get("/past", async c => {
+    const year = Number(c.req.query("year")), all = c.get("leader");
+    if (!Number.isInteger(year) || year < 2000 || year > 2200) return bad(c, "년도를 골라 주세요");
+    const { results } = await c.env.DB.prepare(`SELECT j.id, j.member_id, j.kind, j.text FROM job_past j JOIN members m ON m.id = j.member_id WHERE j.year = ? AND m.active = 1 ${all ? "" : "AND j.member_id = ?"} ORDER BY j.id`).bind(year, ...(all ? [] : [c.get("me").id])).all();
+    return c.json({ jobs: results });
+  });
   app.get("/", async c => {
     const all = c.get("leader");
     const { results } = await c.env.DB.prepare(`SELECT j.id, j.member_id, j.kind, j.text FROM job_duties j JOIN members m ON m.id = j.member_id WHERE m.active = 1 ${all ? "" : "AND j.member_id = ?"} ORDER BY j.id`).bind(...(all ? [] : [c.get("me").id])).all();
-    return c.json({ jobs: results });
+    const y = await c.env.DB.prepare(`SELECT DISTINCT j.year FROM job_past j JOIN members m ON m.id = j.member_id WHERE m.active = 1 AND j.year < ? ${all ? "" : "AND j.member_id = ?"} ORDER BY j.year DESC`).bind(yearNow(), ...(all ? [] : [c.get("me").id])).all<{ year: number }>();
+    return c.json({ jobs: results, year: yearNow(), years: y.results.map(x => x.year) });
   });
   app.post("/", async c => {
     const b = await body(c), text = clean(b.text, 1000);

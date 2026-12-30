@@ -875,7 +875,10 @@ app.get("/reports/missed-hint", async c => {
 
 app.get("/reports/history", async c => {
   // 한 달치나 고른 기간(1년까지)만 읽는다.
-  const id = c.get("me").id, m = c.req.query("month");
+  // member: 팀장만 팀원의 것을 고를 수 있다(위임 관리자도 안 됨). 없으면 본인 것.
+  const who = c.req.query("member"), id = who === undefined ? c.get("me").id : Number(who), m = c.req.query("month");
+  if (!Number.isInteger(id) || id <= 0) return bad(c, "볼 사람을 골라 주세요");
+  if (id !== c.get("me").id && !c.get("leader")) return bad(c, "다른 사람의 이력은 팀장만 볼 수 있어요", 403);
   const [from, to] = m === undefined ? [c.req.query("from"), c.req.query("to")] : [`${m}-01`, `${m}-31`];
   if (m === undefined) {
     if (!isDate(from) || !isDate(to) || from > to) return bad(c, "기간을 골라 주세요");

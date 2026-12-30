@@ -22,21 +22,31 @@ const onEnter = (put: () => void) => (e: KeyboardEvent<HTMLTextAreaElement>) => 
 };
 const linesOf = (s: string) => Math.min(8, Math.max(2, s.split("\n").length));
 
-/** 직무관리. 이름이 오른쪽으로 늘어서고, 위는 주업무, 아래는 보조업무다. 본인 것만 고치고 팀장은 모두의 것을 본다. */
+/** 사람과 구분마다 나눈다 */
+const split = (jobs: Job[]) => { const m = new Map<string, Job[]>(); for (const j of jobs) { const k = `${j.member_id}|${j.kind}`, l = m.get(k); if (l) l.push(j); else m.set(k, [j]); } return m; };
+
+/** 직무관리. 이름이 오른쪽으로 늘어서고, 위는 주업무, 아래는 보조업무다. 그 아래에 지난 년도의 것을 같은 줄에 맞춰 비교해 보인다(보기만). 본인 것만 고치고 팀장은 모두의 것을 본다. */
 export default function Jobs() {
-  const { me, leader } = useSession(), cap = useCap(), table = useRef<HTMLElement>(null);
+  const { me, leader, today } = useSession(), cap = useCap(), table = useRef<HTMLElement>(null);
   const [jobs, setJobs] = useState<Job[] | null>(null);
+  // 올해와, 기록이 있는 지난 년도들. seen 은 아래에 펴 둔 년도(처음에는 작년)
+  const year = Number(today.slice(0, 4)), [years, setYears] = useState<number[]>([]), [picked, setPicked] = useState(0), seen = picked || year - 1;
+  const [past, setPast] = useState<{ year: number; jobs: Job[] } | null>(null), [choosing, setChoosing] = useState(false);
   const [members, setMembers] = useState<Member[]>([]);
   const [only, setOnly] = useState(0);
   const [error, setError] = useState("");
   const [draft, setDraft] = useDraft("jobs", { main: "", sub: "" });
   const [edit, setEdit] = useDraft<{ id: number; text: string } | null>("job-edit", null);
   const [busy, setBusy] = useState(false);
-  const load = useCallback(async () => { setJobs((await api<{ jobs: Job[] }>("/api/jobs")).jobs); }, []);
-  useEffect(() => { load().catch(e => setError((e as Error).message)); }, [load]);
+  const load = useCallback(async () => { const r = await api<{ jobs: Job[]; years: number[] }>("/api/jobs"); setJobs(r.jobs); setYears(r.years); }, []);
+  useEffect(() => { load().catch(e => setError((e as Error).message)); }, [load, year]);
+  useEffect(() => {
+    let live = true;
+    api<{ jobs: Job[] }>(`/api/jobs/past?year=${seen}`).then(r => live && setPast({ year: seen, jobs: r.jobs })).catch(e => live && setError((e as Error).message));
+    return () => { live = false; };
+  }, [seen]);
   useEffect(() => { if (leader) api<{ members: Member[] }>("/api/members").then(r => setMembers(r.members)).catch(e => setError((e as Error).message)); }, [leader]);
-  // 사람과 구분마다 한 번만 나눠 둔다.
-  const by = useMemo(() => { const m = new Map<string, Job[]>(); for (const j of jobs ?? []) { const k = `${j.member_id}|${j.kind}`, l = m.get(k); if (l) l.push(j); else m.set(k, [j]); } return m; }, [jobs]);
+  const by = useMemo(() => split(jobs ?? []), [jobs]), old = useMemo(() => split(past?.jobs ?? []), [past]);
   if (!me) return null;
 
   const mine: Person = { id: me.id, name: me.name, part: me.part };
@@ -65,8 +75,9 @@ export default function Jobs() {
         {error && <p role="alert" className="text-[15px] text-[#A42A22]">{error}</p>}
         {!cap && <ExcelBar className="ml-auto" down={down} up={up} blank={blank} disabled={!jobs} onSaved={() => { load().catch(e => setError((e as Error).message)); }} />}
       </div>
-      <div className={cap ? "grid" : "grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_23rem]"}>
+      <div className={cap ? "grid" : "grid grid-cols-[minmax(0,1fr)] items-start gap-3 lg:grid-cols-[minmax(0,1fr)_23rem]"}>
         <section ref={table} aria-label="업무" className="rounded-lg bg-white shadow-[0_0_0_1px_#DCE5EA]">
+          <h2 className="border-b border-[#E6ECF0] px-4 py-2.5 text-[19px] font-bold tracking-[-0.01em]"><span className="tabular-nums text-[#0E6B78]">{year}년</span> 직무 내용</h2>
           {leader && <div data-xl="skip" role="group" aria-label="볼 사람" className="flex flex-wrap gap-1.5 border-b border-[#E6ECF0] px-4 py-3">
             <button type="button" aria-pressed={!only} onClick={() => setOnly(0)} className={chip(!only)}>전체</button>
             {all.map(m => <button key={m.id} type="button" aria-pressed={only === m.id} onClick={() => setOnly(only === m.id ? 0 : m.id)} className={chip(only === m.id)}><span aria-hidden className="mr-1.5 inline-block h-2 w-2 rounded-full align-middle" style={{ background: PART_COLOR[m.part] }} />{m.name}</button>)}
@@ -112,6 +123,36 @@ export default function Jobs() {
                     })}
                   </tr>
                 ))}</tbody>
+                <tbody>
+                  <tr><td colSpan={shown.length + 1} className="border-t-[3px] border-[#6B7F8D] bg-[#E9EEF2] p-0">
+                    <div className="sticky left-0 flex w-max max-w-[min(100%,calc(100vw-3rem))] flex-wrap items-center gap-x-2 gap-y-1.5 px-3 py-2">
+                      {cap ? <b className="text-[17px]">{seen}년 직무 내용</b> : (
+                        <button type="button" aria-expanded={choosing} onClick={() => setChoosing(x => !x)} title="누르면 직무를 적은 지난 년도를 고를 수 있어요" className="rounded-md border border-[#9FB0BC] bg-white px-3 py-1 text-[17px] font-bold hover:border-[#0E6B78]"><span className="tabular-nums text-[#0E6B78]">{seen}년</span> 직무 내용 <span aria-hidden className="text-[13px] text-[#5B7180]">{choosing ? "▴" : "▾"}</span></button>
+                      )}
+                      {!cap && choosing && (years.length
+                        ? <span role="group" aria-label="지난 년도" className="flex flex-wrap gap-1.5">{years.map(y => <button key={y} type="button" aria-pressed={y === seen} onClick={() => setPicked(y)} className={`${chip(y === seen)} tabular-nums`}>{y}년</button>)}</span>
+                        : <span className="text-[14px] text-[#5B7180]">아직 지난 년도의 기록이 없어요. {year}년 직무는 새해가 되면 여기에 남아요.</span>)}
+                      {!cap && !choosing && <span className="text-[13px] text-[#5B7180]">지난 기록은 보기만 할 수 있어요</span>}
+                    </div>
+                  </td></tr>
+                  {KINDS.map(([kind, label, color]) => (
+                    <tr key={kind}>
+                      <th scope="row" className="sticky left-0 z-10 border-t border-[#C9D6DE] bg-[#F1F4F6] px-2 py-2.5 align-top text-[15px] font-bold" style={{ color, boxShadow: `inset 4px 0 0 ${color}` }}>{label}</th>
+                      {shown.map(m => {
+                        const list = past?.year === seen ? old.get(`${m.id}|${kind}`) ?? [] : [];
+                        return (
+                          <td key={m.id} className="border-l border-t border-[#DCE5EA] bg-[#FAFBFC] p-2.5 align-top">
+                            {list.length ? <ol className="grid gap-1">{list.map((j, i) => (
+                              <li key={j.id} className="flex items-start gap-2 px-1.5 py-1 text-[#3B5566]">
+                                <span className="mt-px w-4 shrink-0 text-right text-[13px] leading-[22px] tabular-nums text-[#7C93A2]">{i + 1}</span>
+                                <span className="min-w-0 flex-1 whitespace-pre-wrap leading-[22px] [overflow-wrap:anywhere]">{j.text}</span>
+                              </li>))}</ol> : <p className="px-1.5 text-[14px] text-[#A9B8C2]">{past?.year === seen ? "기록이 없어요" : "불러오는 중…"}</p>}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
               </table>
             </div>
           )}

@@ -357,6 +357,15 @@ CREATE TABLE IF NOT EXISTS job_duties (
   updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS job_duties_member ON job_duties (member_id);
+-- 지난 년도의 직무. job_duties 는 늘 올해 것이고, 새해에 처음 열거나 고칠 때 그때까지의 내용을 여기에 남긴다(worker/job.ts 의 rollJobs). 보기만 한다. id 는 job_duties 의 번호.
+CREATE TABLE IF NOT EXISTS job_past (
+  year INTEGER NOT NULL,
+  id INTEGER NOT NULL,
+  member_id INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  text TEXT NOT NULL,
+  PRIMARY KEY (year, id)
+);
 
 -- 오늘할일. 본인에게만 보낸다(팀장에게도 보내지 않는다). repeat 이 비면 day 하루, 아니면 day 부터 반복한다.
 -- week: rule 은 요일(0 일요일~6), month: 날짜(1~31), monthw: 몇째 × 10 + 요일(다섯째는 그달 마지막).

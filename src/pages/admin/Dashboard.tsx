@@ -178,6 +178,8 @@ function Board({ fixed, onCum }: { fixed?: { from: string; to: string }; onCum: 
     </td>
   );
 
+  /** 보고 보내지 않음 두 줄과 미실시 없음: 항목 이름부터 적용인원까지 한 줄을 같은 색으로 */
+  const DUTY_BG = "bg-[#EAF1F6]";
   const th = "sticky left-0 z-10 bg-white px-3 py-1.5 text-left font-medium whitespace-nowrap";
   const td = "border-l border-[#E6ECF0] px-2 py-1.5 text-right tabular-nums";
   /** 휴가인 날의 칸. 전체스케줄의 휴가와 같은 빗금이다(여러 날을 볼 때는 이름 칸만 칠한다). */
@@ -225,12 +227,12 @@ function Board({ fixed, onCum }: { fixed?: { from: string; to: string }; onCum: 
           <table className="w-full min-w-[960px] border-collapse text-[15px]">
             <thead>
               <tr>
-                <th rowSpan={2} className="sticky left-0 z-10 bg-[#10263A] px-3 py-2 text-left text-sm font-medium text-white">보고 항목</th>
+                <th rowSpan={2} className="sticky left-0 z-10 bg-[#10263A] px-3 py-2 text-center text-[19px] font-bold text-white">보고 항목</th>
                 {view.groups.map(g => (
                   <th key={g.part} colSpan={g.list.length} className="border-l border-white/30 px-3 py-1.5 text-sm font-semibold text-white" style={{ background: PART_COLOR[g.part] }}>{g.part}</th>
                 ))}
-                <th rowSpan={2} className="border-l border-white/30 bg-[#10263A] px-3 py-2 text-right text-sm font-medium text-white">합계</th>
-                <th rowSpan={2} className="bg-[#10263A] px-3 py-2 text-right text-sm font-medium text-white">평균</th>
+                <th rowSpan={2} className="border-l border-white/30 bg-[#10263A] px-3 py-2 text-center text-[19px] font-bold whitespace-nowrap text-white">합계</th>
+                <th rowSpan={2} className="bg-[#10263A] px-3 py-2 text-center text-[19px] font-bold whitespace-nowrap text-white">평균</th>
                 <th rowSpan={2} className="border-l border-white/30 bg-[#10263A] px-1.5 py-1.5 text-center text-sm font-medium text-white" title="평균은 합계 ÷ 반영값이에요. 반영값은 지정값에서 휴가자를 뺀 수예요. 지정값은 칸마다 따로 적을 수 있고, 업무자동화와 점심시간 치료는 운동치료실과 통증물리실의 휴가자만 빼요">
                   <span className="block whitespace-nowrap">적용인원</span>
                   <span className="block whitespace-nowrap text-[12px] font-normal text-white/75">반영값 / 지정값</span>
@@ -271,8 +273,8 @@ function Board({ fixed, onCum }: { fixed?: { from: string; to: string }; onCum: 
               {DUTY_KEYS.filter(k => view.config.weights[k]).map(k => {
                 const n = view.ordered.reduce((a, m) => a + view.per.get(m.id)!.duty[k], 0), q = view.ordered.reduce((a, m) => a + (view.per.get(m.id)!.points[k] ?? 0), 0);
                 return (
-                  <tr key={k} className="border-t border-[#E6ECF0] bg-[#F5F8FA]">
-                    <th scope="row" className={`${th} bg-[#F5F8FA]`}><span className="mr-2 inline-block w-5" /><span className="inline-block align-middle leading-tight">{DUTY_LABEL[k]}<span className="block text-[12px] font-normal text-[#5B7180]">옅은 글씨는 아직 안 보낸 사람</span></span></th>
+                  <tr key={k} className={`border-t border-[#D5E0E7] ${DUTY_BG}`}>
+                    <th scope="row" className={th.replace("bg-white", DUTY_BG)}><span className="mr-2 inline-block w-5" /><span className="inline-block align-middle leading-tight">{DUTY_LABEL[k]}<span className="block text-[12px] font-normal text-[#5B7180]">옅은 글씨는 아직 안 보낸 사람</span></span></th>
                     {view.ordered.map(m => { const p = view.per.get(m.id)!; const sent = k === "noStart" ? p.started : p.ended, tip = `${k === "noStart" ? "시작 전 보고" : "마감 보고"} ${!sent ? "안 보냄" : single ? "보냄" : `${sent}일 보냄`}`;
                       if (!single || !leader) return <td key={m.id} className={`${td} ${rest(m.id)}`} title={tip}>{byDay(m, DUTY_LABEL[k], <DutyValue n={p.duty[k]} p={p.points[k] ?? 0} sent={!!sent} />)}</td>;
                       const day = p.days[0].day, v = day.board?.[dutyId(k)], auto = Number(autoDuties(day, view.config)[k]);

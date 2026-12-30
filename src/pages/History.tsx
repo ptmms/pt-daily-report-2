@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import ExcelBar from "../components/ExcelBar";
-import { HALF_LABEL, dateKo, shiftMonth, periodRange, hasSevere, num, timeKo, won } from "../domain";
+import { type Member, PART_COLOR, HALF_LABEL, dateKo, shiftMonth, periodRange, hasSevere, num, timeKo, won } from "../domain";
 import { api } from "../lib/api";
 import { type HistoryData, type HistoryRow, historyDays } from "../lib/history";
 import { useSession } from "../lib/session";
 
 /** fixed: 엑셀에 옮기려고 정해진 기간만 그릴 때 */
 export default function History({ fixed }: { fixed?: { from: string; to: string } }) {
-  const { config, me, today } = useSession();
+  const { config, me, leader, today } = useSession();
+  // 팀장은 팀원을 골라 그 사람의 이력을 본다. 서버도 팀장인지 확인한다.
+  const [members, setMembers] = useState<Member[]>([]), [picked, setPicked] = useState(0), pick = leader && !fixed;
   const [got, setGot] = useState<HistoryData | null>(null);
   const [error, setError] = useState("");
   // 한 달치만 불러온다. day 를 고르면 그달에서 그날만 보인다.
@@ -17,7 +19,13 @@ export default function History({ fixed }: { fixed?: { from: string; to: string 
   const [span, setSpan] = useState<{ from: string; to: string } | null>(fixed ?? null);
   const page = useRef<HTMLElement>(null);
   const go = (m: string) => { setMonth(m); setDay(""); setSpan(null); };
-  const [from, to] = span ? periodRange("custom", "", span.from, span.to) : periodRange("month", month, "", ""), query = span ? `from=${from}&to=${to}` : `month=${month}`;
+  const [from, to] = span ? periodRange("custom", "", span.from, span.to) : periodRange("month", month, "", ""), other = pick ? members.find(m => m.id === picked && m.id !== me?.id) : undefined, who = other ?? me, query = `${span ? `from=${from}&to=${to}` : `month=${month}`}${other ? `&member=${other.id}` : ""}`;
+  useEffect(() => {
+    if (!pick) return;
+    let live = true;
+    api<{ members: Member[] }>("/api/members").then(r => { if (live) setMembers(r.members); }).catch(e => { if (live) setError((e as Error).message); });
+    return () => { live = false; };
+  }, [pick]);
 
   useEffect(() => {
     let live = true;
@@ -26,20 +34,24 @@ export default function History({ fixed }: { fixed?: { from: string; to: string 
     return () => { live = false; setGot(null); };
   }, [query]);
 
-  const every = useMemo(() => (got && me ? historyDays(got, from, to, me, today, config) : []), [got, from, to, me, today, config]), days = day ? every.filter(d => d.date === day) : every;
+  const every = useMemo(() => (got && who ? historyDays(got, from, to, who, today, config) : []), [got, from, to, who, today, config]), days = day ? every.filter(d => d.date === day) : every;
   const down = async () => {
     const [x, { copyScreen }] = await Promise.all([import("../lib/excelHistory"), import("../lib/xl/frame")]);
-    x.downloadHistory(days, me!.name, today, config, day || from, day || to, page.current ? [await copyScreen(page.current, "내 이력 화면")] : undefined);
+    x.downloadHistory(days, who!.name, today, config, day || from, day || to, page.current ? [await copyScreen(page.current, "내 이력 화면")] : undefined);
   };
   const nav = "h-10 rounded-md border px-4 text-[15px] font-semibold tabular-nums";
   return (
     <main ref={page} className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
       <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-[26px] font-bold tracking-[-0.02em]">내 보고 이력</h1>
+        <h1 className="text-[26px] font-bold tracking-[-0.02em]">{other ? `${other.name}님 보고 이력` : "내 보고 이력"}</h1>
         {!fixed && <ExcelBar className="ml-auto" down={down} disabled={!got} />}
       </div>
       <p className="mt-1 text-[15px] text-[#5B7180]">고른 달이나 기간의 보고를 날짜별로 모아 봤어요. 점수와 수가는 팀장이 정한 기준으로 계산돼요.</p>
-      <p className="mt-2 hidden text-[16px] font-semibold [[data-sheet]_&]:block">{me?.name} · {day ? dateKo(day) : `${dateKo(from)} ~ ${dateKo(to)}`}</p>
+      <p className="mt-2 hidden text-[16px] font-semibold [[data-sheet]_&]:block">{who?.name} · {day ? dateKo(day) : `${dateKo(from)} ~ ${dateKo(to)}`}</p>
+      {pick && me && <div data-xl="skip" role="group" aria-label="볼 사람" className="mt-3 flex flex-wrap gap-1.5">
+        {[me, ...members.filter(m => m.id !== me.id)].map(m => { const on = m.id === who?.id; return (
+          <button key={m.id} type="button" aria-pressed={on} onClick={() => setPicked(m.id)} className={`rounded-full border px-3 py-1 text-[14px] font-semibold ${on ? "border-[#10263A] bg-[#10263A] text-white" : "border-[#C9D6DE] bg-white text-[#3B5566] hover:border-[#0E6B78]"}`}><span aria-hidden className="mr-1.5 inline-block h-2 w-2 rounded-full align-middle" style={{ background: PART_COLOR[m.part] }} />{m.name}{m.id === me.id && <span className="ml-1 text-[12px] font-medium opacity-75">나</span>}</button>); })}
+      </div>}
       <div data-xl="skip" className="mt-4 flex flex-wrap items-center gap-2">
         {([-1, 0, 1] as const).map(n => { const m = shiftMonth(month, n), y = m.slice(0, 4) !== today.slice(0, 4) ? `${m.slice(0, 4)}년 ` : "";
           return <button key={n} type="button" aria-current={n === 0 && !day && !span ? "date" : undefined} onClick={() => go(m)} aria-label={`${m.slice(0, 4)}년 ${Number(m.slice(5))}월${n ? "로 옮기기" : " 전체 보기"}`}
