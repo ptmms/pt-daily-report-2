@@ -1015,14 +1015,21 @@ app.get("/schedule", async c => {
   const date = c.req.query("date");
   if (!c.get("views").includes("schedule")) return bad(c, "전체스케줄 보기 권한이 없어요", 403);
   if (!isDate(date)) return bad(c, "날짜를 골라 주세요");
-  const db = c.env.DB, cfg = await readConfig(db), [m, r, l, h, e, q] = await db.batch([
+  const db = c.env.DB, cfg = await readConfig(db), [m, r, l, h, e, q, z] = await db.batch([
     db.prepare("SELECT id, name, part, role, sort FROM members WHERE active = 1 ORDER BY sort, id"),
     db.prepare("SELECT member_id, data, submitted_at, updated_at, edited_by FROM reports WHERE work_date = ? AND kind = 'start'").bind(date),
     db.prepare("SELECT id, member_id, start_date, end_date, updated_at FROM leaves WHERE start_date <= ? AND end_date >= ?").bind(date, date),
     db.prepare("SELECT id, member_id, day, half, updated_at FROM half_leaves WHERE day = ?").bind(date),
     db.prepare("SELECT id, text FROM team_events WHERE start_date <= ? AND end_date >= ? ORDER BY id").bind(date, date),
     db.prepare("SELECT member_id, data, updated_at FROM equip_drafts WHERE work_date = ?").bind(date),
+    db.prepare("SELECT member_id, CASE WHEN json_valid(data) THEN json_extract(data, '$.missed') END missed FROM reports WHERE work_date = ? AND kind = 'end'").bind(date),
   ]);
+  // 마감 보고의 미실시 환자. 이름과 인원(BID 는 2)만 주고 사유는 주지 않는다.
+  const missed = (z.results as { member_id: number; missed: string | null }[]).flatMap(x => {
+    let l: unknown = null;
+    try { l = JSON.parse(x.missed ?? "null"); } catch { /* 못 읽는 보고는 건너뛴다 */ }
+    return normalizeEnd({ missed: l } as never).missed.filter(y => y.name.trim()).map(y => ({ member_id: x.member_id, name: y.name.trim(), n: y.bid ? 2 : 1 }));
+  });
   // 설정에서 전체스케줄의 「팀장 보여주기」를 껐으면 팀장을 뺀다. 팀장 본인에게는 늘 보인다. 장비사용은 팀이 함께 쓰는 것이라 뺀 사람(away)의 환자도 보인다.
   const everyone = m.results as { id: number; role: string }[], self = c.get("me").id, hidden = (x: { id: number; role: string }) => !cfg.leaderOn.schedule && x.role === "leader" && x.id !== self;
   const members = everyone.filter(x => !hidden(x)), sent = new Set((r.results as { member_id: number }[]).map(x => x.member_id));
@@ -1039,7 +1046,7 @@ app.get("/schedule", async c => {
     const memo = new Map((q.results as { member_id: number; data: string }[]).flatMap(x => Object.values(readDraft(x.data)?.slots ?? {}).flat().flatMap(p => (p.memo?.trim() ? [[`${x.member_id}|${nameKey(p.name)}`, p.memo] as const] : []))));
     for (const x of loaded) for (const i of x.list) { const m = memo.get(`${i.member}|${nameKey(i.p.name)}`); if (m) i.p = { ...i.p, memo: m }; }
   }
-  return c.json({ loaded: loaded.map(({ hid: _, done: __, only: ___, ...x }) => x), members, away: everyone.filter(hidden), drafts, reports: (r.results as Record<string, unknown>[]).map(parseRow), leaves: l.results, halves: h.results, events: e.results, all });
+  return c.json({ missed, loaded: loaded.map(({ hid: _, done: __, only: ___, ...x }) => x), members, away: everyone.filter(hidden), drafts, reports: (r.results as Record<string, unknown>[]).map(parseRow), leaves: l.results, halves: h.results, events: e.results, all });
 });
 /** 아직 시작 전 보고를 내지도 적지도 않은 사람의 처음 내용(마지막에 낸 스케줄). 장비사용의 빈 칸에 넣을 때, 일일 보고를 열었을 때와 같은 내용에서 시작한다. */
 app.get("/schedule/bases", async c => {

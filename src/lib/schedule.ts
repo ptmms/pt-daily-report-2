@@ -52,7 +52,7 @@ export function followLoaded(s: StartReport, was: LoadedItem[], now: LoadedItem[
   next = addLoaded(next, add, id, cfg);
   return next;
 }
-export type DayData = { /** 불러온 스케줄 */ loaded: Loaded[]; members: Member[]; /** 현황판에서 빼서 치료사 칸에는 없지만 장비사용에는 나오는 사람 */ away: Member[]; /** 장비를 고른, 아직 안 낸 시작 전 보고 */ drafts: { member_id: number; data: StartReport; updated_at: string }[]; reports: Report[]; leaves: (Leave & { updated_at?: string })[]; halves: (HalfLeave & { updated_at?: string })[]; events: { id: number; text: string }[]; /** 모두의 환자를 고칠 수 있는가(팀장, 위임, 설정에서 받은 권한) */ all: boolean };
+export type DayData = { /** 마감 보고의 미실시 환자(n 은 인원, BID 는 2) */ missed: { member_id: number; name: string; n: number }[]; /** 불러온 스케줄 */ loaded: Loaded[]; members: Member[]; /** 현황판에서 빼서 치료사 칸에는 없지만 장비사용에는 나오는 사람 */ away: Member[]; /** 장비를 고른, 아직 안 낸 시작 전 보고 */ drafts: { member_id: number; data: StartReport; updated_at: string }[]; reports: Report[]; leaves: (Leave & { updated_at?: string })[]; halves: (HalfLeave & { updated_at?: string })[]; events: { id: number; text: string }[]; /** 모두의 환자를 고칠 수 있는가(팀장, 위임, 설정에서 받은 권한) */ all: boolean };
 
 /** 이 치료사의 그날 시작 전 보고. 아직 없으면 휴가·반차만 켠 빈 보고. */
 export function dayStart(d: DayData, memberId: number, date: string): { report?: Report; start: StartReport } {

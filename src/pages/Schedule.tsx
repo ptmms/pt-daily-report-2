@@ -7,7 +7,7 @@ import SameGear, { type GearUser } from "../components/SameGear";
 import { OFF, inputCls } from "../components/fields";
 import {
   HALF_LABEL, MAIN_TX, type Member, PARTS, PART_COLOR, PATIENT_TYPES, type Patient, type StartReport,
-  addDays, blankPatient, coverOf, cptType, dateKo, emptyStart, equipOf, equipUses, fitEquip, halfOf, halfOff, isCpt, makeSlots, normalizeStart, onLeave, sameTime, personColors, schedulePatients, timeKo,
+  addDays, blankPatient, coverOf, cptType, dateKo, emptyStart, equipOf, equipUses, fitEquip, halfOf, halfOff, isCpt, makeSlots, normalizeStart, onLeave, sameTime, personColors, schedulePatients, timeKo, nameKey,
 } from "../domain";
 import Tip from "../components/Tip";
 import { ApiError, api } from "../lib/api";
@@ -501,11 +501,22 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
   const held = (at: Spot) => !!drag && !drag.mode && drag.from.member === at.member && drag.from.time === at.time && drag.from.i === at.i;
   /** 치료사마다 정한 색(휴가와 같다) */
   const colors = useMemo(() => personColors([...(data?.d.members ?? []), ...(data?.d.away ?? [])].sort((a, b) => (a.sort ?? 0) - (b.sort ?? 0) || a.id - b.id), config.personColors), [data, config.personColors]);
+  /** 「번호|이름」 마다 마감 보고에 적힌 미실시 인원 */
+  const missEnd = useMemo(() => { const m = new Map<string, number>(); for (const x of data?.date === date ? data.d.missed : []) { const k = `${x.member_id}|${nameKey(x.name)}`; m.set(k, (m.get(k) ?? 0) + x.n); } return m; }, [data, date]);
   /** 다른 치료사에게서 옮겨 온 환자의 원래 치료사. 불러온 스케줄은 그 스케줄의 주인이다. */
   const cameFrom = (c: Col, p: Patient, i: number) => { const id = i >= LOAD ? loads[i - LOAD]?.row.member_id : p.home; return id === undefined || id === c.m.id ? undefined : everyone.find(x => x.m.id === id)?.m; };
   /** 이름 앞의 성. 보여 주기만 하고 이름에는 넣지 않는다. */
   const surname = (m: Member | undefined) => m && <span data-home={m.id} data-xl="skip" className="mr-0.5 shrink-0 rounded-[3px] bg-white px-[2px] text-[0.86em] font-extrabold leading-[1.25] tracking-normal" style={{ color: colors.get(m.id) }}>{m.name.slice(0, 1)}</span>;
-  const labelOf = (c: Col, time: string, p: Patient, i = 0) => { const v = coverOf(c.start, config.lunch, time, p); return `${v.times.length > 1 ? `${hm(v.from)}~${hm(v.to)}` : time} ${c.m.name} ${p.name}${p.type ? ` ${p.type}` : ""}${p.tx.length ? ` ${p.tx.join(", ")}` : ""}${i >= LOAD && loads[i - LOAD] ? ` (${everyone.find(x => x.m.id === loads[i - LOAD].row.member_id)?.m.name ?? ""}님의 불러온 스케줄)` : (m => (m ? ` (${m.name}님에게서 옮김)` : ""))(cameFrom(c, p, i))}`; };
+  /** 미실시로 적힌 환자인가. 시작 전 보고의 체크와 마감 보고의 미실시 환자를 함께 본다. 하루 두 번 가운데 한 번만 안 한 것을 마감 보고에만 적었으면 어느 시간인지 알 수 없어 둘 다 표시하고 알려 준다. */
+  const missNote = (c: Col, p: Patient): string => {
+    if (p.missed) return "미실시";
+    const id = `${c.m.id}|${nameKey(p.name)}`, n = missEnd.get(id);
+    if (!n) return "";
+    const same = Object.values(c.start.slots).flat().filter(x => nameKey(x.name) === nameKey(p.name));
+    return same.filter(x => x.missed).length >= n ? "" : same.length > n ? `미실시 (하루 ${same.length}번 중 ${n}번, 마감 보고에 적힘)` : "미실시";
+  };
+  const missMark = (note: string) => note && <span data-miss data-xl="skip" className="mr-0.5 shrink-0 rounded-[3px] bg-white px-[2px] text-[0.86em] font-extrabold leading-[1.25] tracking-normal text-[#D92D20]">미</span>;
+  const labelOf = (c: Col, time: string, p: Patient, i = 0) => { const v = coverOf(c.start, config.lunch, time, p); return `${v.times.length > 1 ? `${hm(v.from)}~${hm(v.to)}` : time} ${c.m.name} ${p.name}${p.type ? ` ${p.type}` : ""}${p.tx.length ? ` ${p.tx.join(", ")}` : ""}${i >= LOAD && loads[i - LOAD] ? ` (${everyone.find(x => x.m.id === loads[i - LOAD].row.member_id)?.m.name ?? ""}님의 불러온 스케줄)` : (m => (m ? ` (${m.name}님에게서 옮김)` : ""))(cameFrom(c, p, i))}${(t => (t ? `, ${t}` : ""))(missNote(c, p))}`; };
   /** 확장한 빈 칸. 이름표처럼 누르면 고치고 끌 수 있다. */
   function piece(c: Col, x: Piece) {
     const at = { member: c.m.id, time: x.time, i: x.i }, cls = `${pieceCls(x.first, x.last)} ${c.onlyMoved ? "border-dashed" : ""} ${typeTone(x.p)} ${x.i >= LOAD ? LOADED : ""} ${isCpt(x.p.name) ? CPT : ""} ${held(at) ? "opacity-40" : ""}`, style = pieceAt(x.at);
@@ -514,7 +525,7 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
   }
   /** 환자 이름표. tight 는 좁은 자리라 이름과 치료를 위아래로 놓는 것, bare 는 확장한 네모가 뒤에 깔려 있어 테두리와 색을 뺀 것 */
   function chip(c: Col, time: string, i: number, p: Patient, tight: boolean, bare = false, lane?: Lane) {
-    const memo = p.memo?.trim(), from = surname(cameFrom(c, p, i));
+    const memo = p.memo?.trim(), home = surname(cameFrom(c, p, i)), miss = missMark(missNote(c, p)), from = home || miss ? <>{miss}{home}</> : undefined;
     const at = { member: c.m.id, time, i }, label = labelOf(c, time, p, i), slim = !!lane && lane.span / lane.n < 0.5, name = slim ? "max-w-full break-all text-[12px] leading-[14px]" : lane || (tight && (memo || from)) ? "max-w-full break-all leading-[15px]" : "max-w-full truncate";
     const cls = `relative flex w-full min-w-0 rounded border py-px text-center ${c.onlyMoved ? "border-dashed" : ""} ${tight && (col < COL || lane) ? "text-[12.5px] tracking-tighter" : "text-[13.5px]"} ${tight ? `flex-col items-center justify-center ${lane ? "px-px" : "px-[3px]"} leading-4` : "items-center justify-center gap-1 px-1.5 leading-5"} ${typeTone(p)} ${i >= LOAD && !bare ? LOADED : ""} ${isCpt(p.name) && !bare ? CPT : ""} ${bare ? "border-transparent! bg-transparent!" : ""} ${from ? "gap-0.5! px-0.5!" : ""} ${memo ? (tight ? "pr-[12px]!" : "pr-[14px]!") : ""}`;
     const note = memo && <span data-memo-mark data-xl="skip" aria-hidden className={`absolute inset-y-0 right-0 grid place-items-center rounded-r-[3px] bg-[#D6457E] font-extrabold leading-none tracking-normal text-white ${tight ? "w-[11px] text-[9px]" : "w-[13px] text-[10px]"}`}>M</span>;
@@ -622,7 +633,7 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
                   const at = gearSpots.get(e.id)!.get(u), pair = at ? at.span < at.n : beside(u, here), anchor = min(u.time);
                   if (anchor < m || anchor >= m + 30) return null;
                   const bare = isWide(u, m), late = anchor !== m && <span className={`${pair ? "ml" : "mr"}-0.5 text-[10px] font-normal tabular-nums text-[#5B7180]`}>{u.time.slice(3)}분</span>;
-                  const text = pair ? <>{u.p.name}<span className="inline-block whitespace-nowrap">/{u.c.m.name.slice(0, 1)}{late}</span></> : <>{late}{u.p.name}/{u.c.m.name.slice(0, 1)}</>, title = `${u.to - u.from > u.c.start.interval ? `${hm(u.from)}~${hm(u.to)}` : u.time} ${e.name} ${u.p.name} (${[u.c.m.name, u.p.type].filter(Boolean).join(", ")})${u.clash ? "\n같은 시간에 이 장비를 쓰는 환자가 또 있어요" : ""}${u.p.missed ? "\n미실시로 체크한 환자예요" : ""}${u.waiting ? "\n아직 제출하지 않은 시작 전 보고의 환자예요" : ""}`, id = `${u.c.m.id}|${u.time}|${u.i}|${u.waiting}`;
+                  const miss = missNote(u.c, u.p), mark = missMark(miss), text = pair ? <>{mark}{u.p.name}<span className="inline-block whitespace-nowrap">/{u.c.m.name.slice(0, 1)}{late}</span></> : <>{late}{mark}{u.p.name}/{u.c.m.name.slice(0, 1)}</>, title = `${u.to - u.from > u.c.start.interval ? `${hm(u.from)}~${hm(u.to)}` : u.time} ${e.name} ${u.p.name} (${[u.c.m.name, u.p.type].filter(Boolean).join(", ")})${u.clash ? "\n같은 시간에 이 장비를 쓰는 환자가 또 있어요" : ""}${miss ? `\n${miss} 환자예요` : ""}${u.waiting ? "\n아직 제출하지 않은 시작 전 보고의 환자예요" : ""}`, id = `${u.c.m.id}|${u.time}|${u.i}|${u.waiting}`;
                   const cls = `relative block w-full min-w-0 rounded border text-center font-semibold ${pair ? "break-all py-px text-[12px] leading-[1.35] tracking-tight" : `${at ? "" : "col-span-2"} truncate px-1 text-[13px] leading-5`} ${u.waiting ? "border-dashed" : ""} ${gearTone(u.p.type)} ${u.clash && !bare ? CLASH : ""} ${isCpt(u.p.name) && !bare ? CPT : ""} ${bare ? "border-transparent! bg-transparent!" : ""}`, spot = { member: u.c.m.id, time: u.time, i: u.i };
                   return u.c.can ? <button key={id} type="button" data-chip={`g${Object.values(spot).join("|")}`} data-tip={title} aria-label={`${title.split("\n")[0]} 고치기`} style={laneAt(at)} onPointerDown={ev => grab(ev, spot, u.p, u.c)}
                     onClick={() => { if (!dragged.current) setEdit({ from: spot, to: spot, patient: u.p, gear: e.id }); }}
