@@ -38,7 +38,7 @@ const DRAG_HELP: [string, string][] = [["끌기", "다른 칸으로 옮겨요"],
 const NO_HELP: typeof DRAG_HELP = [];
 /** 장비사용에서 보는 치료사: 아직 안 냈으면 적던 보고를 쓴다. */
 const inGearView = (c: Col, lunch: Parameters<typeof makeSlots>[1]): Col => (c.draft ? { ...c, start: c.draft.start, slots: makeSlots(c.draft.start.interval, lunch) } : c);
-const LOAD_HELP = "업무시작전 보고에서 제출한 마지막 데이터와 해당 날짜(전체스케줄에 표시된 날짜)의 고정된 값을 반영합니다. 환자의 이름 앞에 이전 치료사의 성이 표시됩니다. 그 직원이 일일보고를 할 때까지 그대로 유지됩니다.";
+const LOAD_HELP = "업무시작전 보고에서 제출한 마지막 데이터와 해당 날짜(전체스케줄에 표시된 날짜)의 고정된 값을 반영합니다. 그 직원이 일일보고를 할 때까지 그대로 유지됩니다.";
 const tick = () => new Promise<void>(r => { window.setTimeout(r, 0); });
 const STEP = 10, FIRST = 8 * 60 + 30, LAST = 17 * 60 + 30;
 const min = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
@@ -274,17 +274,19 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
   }
   /** 스케줄을 불러올 사람들 */
   const [names, setNames] = useState<number[]>([]);
-  useEffect(() => setNames([]), [date]);
+  /** 불러오지 못한 사람과 까닭. 닫거나 날짜를 바꾸거나 다시 불러올 때까지 보인다. */
+  const [skipped, setSkipped] = useState<{ name: string; why: string }[]>([]);
+  useEffect(() => { setNames([]); setSkipped([]); }, [date]);
   async function loadPast() {
     const ids = names.filter(id => shown.some(c => c.m.id === id));
     if (!ids.length) { setMsg({ error: "표 위쪽의 직원 이름을 먼저 눌러 골라 주세요. 여러 명을 고를 수 있어요" }); return; }
     const again = shown.filter(c => ids.includes(c.m.id) && c.loaded).map(c => c.m.name);
     if (again.length && !await ask(`${again.join(", ")}님은 이미 불러온 스케줄이 있어요.\n다시 불러오면 옮기고 지운 것이 처음으로 돌아가요.`, "불러오기")) return;
-    setBusy(true); setMsg({});
+    setBusy(true); setMsg({}); setSkipped([]);
     try {
-      const r = await api<{ done: string[]; has: string[]; none: string[] }>("/api/schedule/loaded", { method: "POST", json: { date, ids } });
-      const says = [r.done.length && `${r.done.join(", ")}님의 스케줄을 불러왔어요`, r.has.length && `${r.has.join(", ")}님은 이미 시작 전 보고를 내서 불러오지 않았어요`, r.none.length && `${r.none.join(", ")}님은 지금까지 제출한 스케줄이 없어요`].filter(Boolean).join(". ");
-      setMsg(r.done.length ? { ok: says } : { error: says }); setNames([]); await load();
+      const r = await api<{ done: { name: string; n: number; from: string }[]; skipped: { name: string; why: string }[] }>("/api/schedule/loaded", { method: "POST", json: { date, ids } });
+      setMsg(r.done.length ? { ok: `${r.done.map(x => `${x.name}님 ${x.n}명`).join(", ")}을 불러왔어요${tx || kind ? `. 지금은 ${[kind, tx].filter(Boolean).join(" ")} 환자만 보여요` : ""}` } : {});
+      setSkipped(r.skipped); setNames([]); await load();
     } catch (e) { setMsg({ error: (e as Error).message }); } finally { setBusy(false); }
   }
   async function clearPast() {
@@ -565,6 +567,10 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
         {waiting.length > 0 && <span className="text-[#A86A00]">아직 안 냄 {waiting.map(c => c.m.name).join(", ")}</span>}
         <span data-xl="skip" aria-live="polite" className={`text-[15px] font-medium ${msg.error ? "text-[#A42A22]" : "text-[#0B6B4F]"}`}>{msg.error ?? msg.ok ?? ""}</span>
       </div>
+      {skipped.length > 0 && <div role="alert" data-xl="skip" className="mt-1.5 flex w-fit max-w-full items-start gap-3 rounded-md border border-[#E3B565] bg-[#FFF8E8] px-3 py-1.5 text-[15px] text-[#7A5200]">
+        <ul className="min-w-0 [word-break:keep-all]">{skipped.map((x, i) => <li key={i}><b>{x.name ? `${x.name}님은 불러오지 못했어요` : "불러오지 못했어요"}</b>: {x.why}</li>)}</ul>
+        <button type="button" onClick={() => setSkipped([])} className="shrink-0 rounded border border-[#E3B565] bg-white px-2 text-[13px] leading-6 hover:bg-[#FFF1D0]">닫기</button>
+      </div>}
       {events.length > 0 && <p className="mt-1.5 flex w-fit max-w-full flex-wrap items-baseline gap-x-2.5 rounded-md border-2 border-[#D92D20] bg-[#FFF5F4] px-3 py-1 text-left text-[16px] font-bold text-[#8F1D14]">
         <span className="rounded bg-[#D92D20] px-1.5 text-[13px] leading-5 text-white">행사</span>{events.map(e => <span key={e.id} className="min-w-0 break-words">{e.text}</span>)}
       </p>}
@@ -592,7 +598,7 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
                     {c.tx.map(([t, n]) => <span key={t} className="whitespace-nowrap">{t} <b className="tabular-nums">{n}</b></span>)}
                   </p>
                   <p title={c.report?.edited_by ? `${c.report.edited_by}님이 고침` : undefined} className="truncate text-[11px] leading-4 text-[#7C93A2]">{c.report ? <>{timeKo(c.report.updated_at).split(" ").pop()}{c.report.edited_by && " 고침"}</> : c.off ? "쉬는 날" : "아직 안 냄"}</p>
-                  {c.loaded && !c.report && <p title={`${c.loaded.src_date ? `${dateKo(c.loaded.src_date)}에 낸 스케줄에 이날의 고정 환자를 더해` : "이날의 고정 환자를"} 불러온 것이에요. 이 사람의 일일 보고에도 채워지고, 보고를 낼 때까지는 통계와 위의 인원에 세지 않아요`} className="truncate text-[11px] font-semibold leading-4 text-[#5B3F8C]">불러옴 {c.loaded.list.length}명{c.loaded.src_date && ` · ${Number(c.loaded.src_date.slice(5, 7))}/${Number(c.loaded.src_date.slice(8))}`}</p>}
+                  {c.loaded && !c.report && <p title={`${c.loaded.src_date ? `${dateKo(c.loaded.src_date)}의 스케줄에 이날의 고정 환자를 더해` : "이날의 고정 환자를"} 불러온 것이에요. 이 사람의 일일 보고에도 채워지고, 보고를 낼 때까지는 통계와 위의 인원에 세지 않아요`} className="truncate text-[11px] font-semibold leading-4 text-[#5B3F8C]">불러옴 {c.loaded.n ?? c.loaded.list.length}명{c.loaded.src_date && ` · ${Number(c.loaded.src_date.slice(5, 7))}/${Number(c.loaded.src_date.slice(8))}`}</p>}
                 </div>
               ))}
               {gears.map((e, x) => <div key={e.id} title={e.users.length ? `쓰는 사람: ${everyone.filter(c => e.users.includes(c.m.id)).map(c => c.m.name).join(", ")}` : undefined} className={`grid content-center border-[#DFE7EC] bg-[#EFFAF1] px-1 py-1 text-center shadow-[inset_0_-2px_0_#2F7A4B] ${x ? "border-l" : "border-l-2"}`}>

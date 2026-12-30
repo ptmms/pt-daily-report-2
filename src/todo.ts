@@ -34,3 +34,8 @@ export function todoOn(t: Pick<Todo, "day" | "repeat" | "rule">, d: string) {
 }
 const short = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8))}`;
 export const repeatText = (t: Pick<Todo, "repeat" | "rule"> & { day?: string }) => t.repeat === "span" ? `${t.day ? `${short(t.day)} ` : ""}~ ${short(spanEnd(t.rule))}` : t.repeat === "day" ? "매일" : t.repeat === "week" ? `매주 ${WEEKDAYS[t.rule]}요일` : t.repeat === "month" ? `매월 ${t.rule}일` : t.repeat === "monthw" ? `매월 ${NTH[Math.floor(t.rule / 10) - 1]} ${WEEKDAYS[t.rule % 10]}요일` : "";
+
+/** 직무관리의 구분. 이 차례로 보인다. 화면, 엑셀, 서버가 같이 쓴다. */
+export const JOB_KINDS = { main: "주업무", sub: "보조업무", etc: "기타업무" } as const;
+export type JobKind = keyof typeof JOB_KINDS;
+export const isJobKind = (v: unknown): v is JobKind => typeof v === "string" && Object.hasOwn(JOB_KINDS, v);

@@ -53,6 +53,14 @@ export function applyFixed(s: StartReport, from: string | null, date: string, li
   return { ...s, lunchOn, slots };
 }
 
+/**
+ * 「스케줄 불러오기」의 applyFixed. 이어받을 환자가 모두 다른 요일에만 고정된 사람이면 맞춘 뒤 한 명도 남지 않으므로, 그때는 지워서 끝낸 고정만 빼고 마지막 스케줄을 그대로 쓴다.
+ */
+export function fitDay(...[s, from, date, list, lunch, saved]: Parameters<typeof applyFixed>): StartReport {
+  const some = (x: StartReport) => Object.values(x.slots).some(l => l.some(p => p.name.trim())), next = applyFixed(s, from, date, list, lunch, saved);
+  return some(next) || !some(s) ? next : applyFixed(s, from, date, list.filter(f => f.until), lunch, saved);
+}
+
 /** 시작 전 보고에서 t 칸의 name 을 지울 때 함께 끝낼 고정. 그 칸에 고정한 것은 모든 요일, 이날 다른 칸에 그 환자가 없으면 다른 시간의 고정까지 끝낸다. list 는 이날 살아 있는 것만. */
 export function endedBy(list: Fixed[], date: string, s: StartReport, lunch: Config["lunch"], t: string, name: string): Fixed[] {
   const key = nameKey(name), all = list.filter(f => key && nameKey(f.name) === key), here = fixedOf(all, s.interval, lunch, t, name);

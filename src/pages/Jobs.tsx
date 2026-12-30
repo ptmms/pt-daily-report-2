@@ -12,7 +12,7 @@ import { useCap } from "../lib/xl/cap";
 const excel = () => import("../lib/excelJobs");
 
 type Person = Pick<Member, "id" | "name" | "part">;
-const KINDS: [JobKind, string, string][] = [["main", "주업무", "#0E6B78"], ["sub", "보조업무", "#8A5A12"]];
+const KINDS: [JobKind, string, string][] = [["main", "주업무", "#0E6B78"], ["sub", "보조업무", "#8A5A12"], ["etc", "기타업무", "#4B5B7C"]];
 /** Enter 는 넣기, Ctrl+Enter(또는 Shift+Enter)는 줄바꿈. 한글을 조합하는 중에는 아무것도 하지 않는다. */
 const onEnter = (put: () => void) => (e: KeyboardEvent<HTMLTextAreaElement>) => {
   if (e.key !== "Enter" || e.nativeEvent.isComposing || e.shiftKey) return;
@@ -25,7 +25,7 @@ const linesOf = (s: string) => Math.min(8, Math.max(2, s.split("\n").length));
 /** 사람과 구분마다 나눈다 */
 const split = (jobs: Job[]) => { const m = new Map<string, Job[]>(); for (const j of jobs) { const k = `${j.member_id}|${j.kind}`, l = m.get(k); if (l) l.push(j); else m.set(k, [j]); } return m; };
 
-/** 직무관리. 이름이 오른쪽으로 늘어서고, 위는 주업무, 아래는 보조업무다. 그 아래에 지난 년도의 것을 같은 줄에 맞춰 비교해 보인다(보기만). 본인 것만 고치고 팀장은 모두의 것을 본다. */
+/** 직무관리. 이름이 오른쪽으로 늘어서고, 위부터 주업무, 보조업무, 기타업무다. 그 아래에 지난 년도의 것을 같은 줄에 맞춰 비교해 보인다(보기만). 본인 것만 고치고 팀장은 모두의 것을 본다. */
 export default function Jobs() {
   const { me, leader, today } = useSession(), cap = useCap(), table = useRef<HTMLElement>(null);
   const [jobs, setJobs] = useState<Job[] | null>(null);
@@ -35,7 +35,7 @@ export default function Jobs() {
   const [members, setMembers] = useState<Member[]>([]);
   const [only, setOnly] = useState(0);
   const [error, setError] = useState("");
-  const [draft, setDraft] = useDraft("jobs", { main: "", sub: "" });
+  const [draft, setDraft] = useDraft<Partial<Record<JobKind, string>>>("jobs", {});
   const [edit, setEdit] = useDraft<{ id: number; text: string } | null>("job-edit", null);
   const [busy, setBusy] = useState(false);
   const load = useCallback(async () => { const r = await api<{ jobs: Job[]; years: number[] }>("/api/jobs"); setJobs(r.jobs); setYears(r.years); }, []);
@@ -62,7 +62,7 @@ export default function Jobs() {
   };
   const up = async (file: File) => { const p = await (await excel()).planJobs(file, mine); if (!p) throw new Error("「직무관리」 시트가 없어요. 엑셀을 내려받거나 빈양식을 받아 그 모양대로 적어 주세요"); return p; };
   const blank = async () => { const [x, { download }] = await Promise.all([excel(), import("../lib/excel")]); download(x.jobBlank(mine), "직무관리_빈양식.xlsx"); };
-  const add = (kind: JobKind) => { const text = draft[kind].trim(); if (text) run(() => api("/api/jobs", { method: "POST", json: { kind, text } }), () => setDraft(d => ({ ...d, [kind]: "" }))); };
+  const add = (kind: JobKind) => { const text = (draft[kind] ?? "").trim(); if (text) run(() => api("/api/jobs", { method: "POST", json: { kind, text } }), () => setDraft(d => ({ ...d, [kind]: "" }))); };
   const save = () => { if (edit?.text.trim()) run(() => api(`/api/jobs/${edit.id}`, { method: "PUT", json: { text: edit.text } }), () => setEdit(null)); };
   const chip = (on: boolean) => `rounded-full border px-3 py-1 text-[14px] font-semibold ${on ? "border-[#10263A] bg-[#10263A] text-white" : "border-[#C9D6DE] bg-white text-[#3B5566] hover:border-[#0E6B78]"}`;
   const small = "rounded px-1.5 py-0.5 text-[13px]";
@@ -115,8 +115,8 @@ export default function Jobs() {
                           </ol>
                           {!list.length && !own && <p className="px-1.5 text-[14px] text-[#A9B8C2]">적은 내용이 없어요</p>}
                           {own && !cap && <div data-xl="skip" className="mt-2 flex items-end gap-1.5">
-                            <textarea aria-label={`${label} 넣기`} rows={linesOf(draft[kind])} maxLength={1000} value={draft[kind]} placeholder={`${label}를 적고 Enter`} title="Enter 로 넣고, 줄을 바꾸려면 Ctrl+Enter" onChange={e => setDraft(d => ({ ...d, [kind]: e.target.value }))} onKeyDown={onEnter(() => add(kind))} className={`${inputCls} w-full flex-1 resize-y`} />
-                            <button type="button" disabled={busy || !draft[kind].trim()} onClick={() => add(kind)} className="shrink-0 rounded-md px-3 py-1.5 text-[14px] font-semibold text-white disabled:opacity-40" style={{ background: color }}>입력</button>
+                            <textarea aria-label={`${label} 넣기`} rows={linesOf(draft[kind] ?? "")} maxLength={1000} value={draft[kind] ?? ""} placeholder={`${label}를 적고 Enter`} title="Enter 로 넣고, 줄을 바꾸려면 Ctrl+Enter" onChange={e => setDraft(d => ({ ...d, [kind]: e.target.value }))} onKeyDown={onEnter(() => add(kind))} className={`${inputCls} w-full flex-1 resize-y`} />
+                            <button type="button" disabled={busy || !(draft[kind] ?? "").trim()} onClick={() => add(kind)} className="shrink-0 rounded-md px-3 py-1.5 text-[14px] font-semibold text-white disabled:opacity-40" style={{ background: color }}>입력</button>
                           </div>}
                         </td>
                       );

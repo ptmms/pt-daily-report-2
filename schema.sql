@@ -348,7 +348,7 @@ CREATE TABLE IF NOT EXISTS comp_time (
 );
 CREATE INDEX IF NOT EXISTS comp_time_member ON comp_time (member_id, day);
 
--- 직무관리. kind 는 main(주업무) / sub(보조업무). 본인만 고치고, 팀장은 모두의 것을 본다.
+-- 직무관리. kind 는 main(주업무) / sub(보조업무) / etc(기타업무). 본인만 고치고, 팀장은 모두의 것을 본다.
 CREATE TABLE IF NOT EXISTS job_duties (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   member_id INTEGER NOT NULL,

@@ -1,7 +1,7 @@
-// 직무관리(주업무·보조업무)와 오늘할일. 쓰기는 모두 본인 것만이고, 팀장은 직무관리만 모두의 것을 본다. 오늘할일은 누구에게도 남의 것을 보내지 않는다.
+// 직무관리(주업무·보조업무·기타업무)와 오늘할일. 쓰기는 모두 본인 것만이고, 팀장은 직무관리만 모두의 것을 본다. 오늘할일은 누구에게도 남의 것을 보내지 않는다.
 import { Hono, type Context } from "hono";
 import { addDays, todayKst } from "../src/domain";
-import { type Todo, type TodoRepeat, SPAN_MAX, spanEnd, spanRule, todoOn, validRule } from "../src/todo";
+import { isJobKind, type Todo, type TodoRepeat, SPAN_MAX, spanEnd, spanRule, todoOn, validRule } from "../src/todo";
 import { type Env, bad, clean, isDate, now, realDate } from "./lib";
 
 const body = async (c: Context) => (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
@@ -41,7 +41,7 @@ export function jobRoutes() {
   });
   app.post("/", async c => {
     const b = await body(c), text = clean(b.text, 1000);
-    if (b.kind !== "main" && b.kind !== "sub") return bad(c, "주업무인지 보조업무인지 골라 주세요");
+    if (!isJobKind(b.kind)) return bad(c, "주업무, 보조업무, 기타업무 가운데 골라 주세요");
     if (!text) return bad(c, "내용을 적어 주세요");
     await c.env.DB.prepare("INSERT INTO job_duties (member_id, kind, text, updated_at) VALUES (?, ?, ?, ?)").bind(c.get("me").id, b.kind, text, now()).run();
     return c.json({ ok: true }, 201);
@@ -51,7 +51,7 @@ export function jobRoutes() {
     const b = await body(c), list = (Array.isArray(b.jobs) ? b.jobs : []) as Record<string, unknown>[], db = c.env.DB, me = c.get("me").id, t = now();
     if (!list.length || list.length > 500) return bad(c, list.length ? "한 번에 500건까지만 넣을 수 있어요" : "반영할 내용이 없어요");
     const rows = list.map(x => ({ id: x.id === undefined ? 0 : Number(x.id), kind: x.kind, text: clean(x.text, 1000) }));
-    if (rows.some(x => (x.kind !== "main" && x.kind !== "sub") || !x.text || !Number.isInteger(x.id))) return bad(c, "구분과 내용을 확인해 주세요");
+    if (rows.some(x => !isJobKind(x.kind) || !x.text || !Number.isInteger(x.id))) return bad(c, "구분과 내용을 확인해 주세요");
     await db.batch(rows.map(x => x.id ? db.prepare("UPDATE job_duties SET kind = ?, text = ?, updated_at = ? WHERE id = ? AND member_id = ?").bind(x.kind, x.text, t, x.id, me)
       : db.prepare("INSERT INTO job_duties (member_id, kind, text, updated_at) VALUES (?, ?, ?, ?)").bind(me, x.kind, x.text, t)));
     return c.json({ saved: rows.length }, 201);

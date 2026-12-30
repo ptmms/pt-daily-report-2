@@ -58,7 +58,7 @@ export const SETS: XlSet[] = [
     down: async e => { const x = await import("../../lib/excelJournal"); return x.journalSheets(await x.loadJournal(e.from, e.to), e.config); },
     blank: async e => (await import("../../lib/excelJournal")).journalBlank(e.config),
     up: async (s, e) => (await import("../../lib/excelJournal")).planJournal(s, e.config) },
-  { key: "jobs", label: "직무관리", about: "주업무와 보조업무. 올리면 내 것만 바뀌어요. 기간과 관계없이 모두 담아요", reads: ["직무관리"], show: yes, edit: yes,
+  { key: "jobs", label: "직무관리", about: "주업무, 보조업무, 기타업무. 올리면 내 것만 바뀌어요. 기간과 관계없이 모두 담아요", reads: ["직무관리"], show: yes, edit: yes,
     down: async e => {
       const [x, { jobs }, m, Page] = await Promise.all([import("../../lib/excelJobs"), api<{ jobs: import("../../lib/excelJobs").Job[] }>("/api/jobs"), e.leader ? members(e) : [], import("../Jobs")]);
       return x.jobSheets(jobs, [e.me, ...m.filter(y => y.id !== e.me.id)], (await e.draw([{ name: "직무관리 화면", node: <Page.default /> }]))[0]);

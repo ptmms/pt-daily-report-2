@@ -1,12 +1,12 @@
 // 전체스케줄 화면과 엑셀이 같이 쓰는 계산.
 import { type Config, coverOf, type HalfLeave, type Leave, type Member, type Patient, type StartReport, emptyStart, fitEquip, halfOff, makeSlots, nameKey, normalizeStart, offHalves } from "../domain";
-import { type Fixed, applyFixed, dowOf, onDay } from "../fixed";
+import { type Fixed, dowOf, fitDay, onDay } from "../fixed";
 
 export type Report = { member_id: number; data: StartReport; submitted_at: string; updated_at: string; edited_by: string };
 /** 불러온 스케줄의 환자 한 명. member 는 지금 놓인 치료사(옮겼으면 주인과 다르다) */
 export type LoadedItem = { member: number; time: string; p: Patient };
 /** 「스케줄 불러오기」로 불러온 한 사람(member_id)의 스케줄. 보고가 아니라 통계와 점수에는 들어가지 않고, 전체스케줄과 아직 안 낸 일일 보고에 채워진다 */
-export type Loaded = { member_id: number; updated_at: string; src_date: string; interval: 30 | 20; lunchOn: boolean; list: LoadedItem[] };
+export type Loaded = { member_id: number; updated_at: string; src_date: string; interval: 30 | 20; lunchOn: boolean; list: LoadedItem[]; /** 불러온 환자 수. 적던 보고에 이미 들어가 list 에서 뺀 환자도 센다 */ n?: number };
 export const LOADED_MAX = 300;
 /** 불러온 스케줄에는 이름, 구분, 치료, 장비, 확장한 길이만 남긴다. */
 export function cleanLoaded(v: unknown): LoadedItem[] {
@@ -33,7 +33,7 @@ export function turnLoaded(x: Loaded, from: string, date: string, fixed: Fixed[]
   const on = (d: string) => new Set(fixed.filter(f => onDay(f, d)).map(f => nameKey(f.name))), was = on(from), now = on(date);
   const own: StartReport = { ...emptyStart(), interval: x.interval, lunchOn: x.lunchOn }, away = x.list.filter(i => i.member !== x.member_id && (!was.has(nameKey(i.p.name)) || now.has(nameKey(i.p.name)))), gone = new Set(away.map(i => nameKey(i.p.name)));
   for (const i of x.list) if (i.member === x.member_id) (own.slots[i.time] ??= []).push(i.p);
-  const s = applyFixed(own, from, date, fixed.filter(f => !onDay(f, date) || !gone.has(nameKey(f.name))), lunch, x.updated_at);
+  const s = fitDay(own, from, date, fixed.filter(f => !onDay(f, date) || !gone.has(nameKey(f.name))), lunch, x.updated_at);
   return { ...x, lunchOn: s.lunchOn, list: [...listOf(s, x.member_id), ...away] };
 }
 /** 스케줄을 불러온 목록의 모양으로 */

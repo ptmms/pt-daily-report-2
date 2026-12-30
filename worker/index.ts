@@ -6,7 +6,7 @@ import { type Config, type EndReport, type Fills, type DoneRow, type Leave, type
 import { type Env, type Me, bad, bearerToken, checkSecret, clean, describeError, hashSecret, isDate, now, rateLimited, realDate, writeSetting } from "./lib";
 import { autoTick, noshowRoutes } from "./noshow";
 import { LUNAR_YEARS, monthDays } from "../src/lunar";
-import { EVERY, FIXED_MAX, type Fixed, applyFixed, dropFixed, onDay } from "../src/fixed";
+import { EVERY, FIXED_MAX, type Fixed, applyFixed, fitDay, dropFixed, onDay } from "../src/fixed";
 import { type Loaded, type LoadedItem, addLoaded, cleanLoaded, followLoaded, listOf, turnLoaded } from "../src/lib/schedule";
 import { type DischargeStat, type StayStat, dischargeStats, stayStats, stayWindow } from "../src/stay";
 import { saturdayRoutes } from "./saturday";
@@ -787,8 +787,10 @@ app.get("/reports/last-start", async c => {
 });
 async function lastStart(db: D1Database, id: number) {
   const { results } = await db.prepare("SELECT work_date, data, saved_at FROM own_starts WHERE member_id = ? ORDER BY saved_at DESC, work_date DESC LIMIT 30").bind(id).all();
-  return results.map(parseRow).find(r => Object.values(normalizeStart(r.data).slots).some(l => l.some(p => p.name.trim()))) ?? null;
+  // 읽지 못하는 것이 하나 있어도 나머지로 채운다.
+  return results.flatMap(r => { const data = readDraft(String(r.data)); return data && named(data) ? [{ ...r, data }] : []; })[0] ?? null;
 }
+const named = (s: StartReport) => Object.values(s.slots).flat().filter(p => p.name.trim()).length;
 
 // 「고정」한 환자(src/fixed.ts). 본인의 것만 읽고 고친다.
 async function readFixed(db: D1Database, id: number): Promise<Fixed[]> {
@@ -1110,7 +1112,7 @@ async function readLoaded(db: D1Database, date: string, id?: number): Promise<Lo
     const x: Loaded = { member_id: r.member_id, updated_at: r.updated_at, src_date: r.src_date, interval: d?.interval === 20 ? 20 : 30, lunchOn: !!d?.lunchOn, list: cleanLoaded(d?.list) };
     const now = r.from_date === date ? x : turnLoaded(x, r.from_date, date, await readFixed(db, r.member_id), cfg.lunch), own = done.has(r.member_id);
     const rest = now.list.filter(i => !(own && i.member === r.member_id)), gone = (i: LoadedItem) => has.has(loadedKey(i)) || !!done_?.keys.includes(loadedKey(i)), list = rest.filter(i => !gone(i));
-    return own && !rest.length ? [] : [{ ...now, list, hid: rest.filter(gone), ...(only ? { only } : {}), ...(done_ ? { done: done_ } : {}) }];
+    return own && !rest.length ? [] : [{ ...now, list, n: rest.filter(i => has.has(loadedKey(i)) || !gone(i)).length, hid: rest.filter(gone), ...(only ? { only } : {}), ...(done_ ? { done: done_ } : {}) }];
   }))).flat();
 }
 /** 불러온 스케줄로 채운 id 의 그날 시작 전 보고. 불러온 것도, 다른 사람의 것에서 옮겨 온 환자도 없으면 null. */
@@ -1127,6 +1129,28 @@ async function loadedStart(db: D1Database, date: string, id: number, rows?: Load
 async function freshStart(db: D1Database, date: string, id: number, lunch: Config["lunch"]): Promise<{ start: StartReport; from: string } | null> {
   const [r, fixed] = await Promise.all([lastStart(db, id) as Promise<{ work_date?: unknown; data?: unknown; saved_at?: unknown } | null>, readFixed(db, id)]), from = r ? String(r.work_date ?? "") : "";
   return r || fixed.some(f => onDay(f, date)) ? { start: applyFixed(carryStart(r?.data), from || null, date, fixed, lunch, String(r?.saved_at ?? "")), from } : null;
+}
+/**
+ * 「스케줄 불러오기」로 불러올 것. 본인이 마지막에 낸 것을 먼저 보고, 그 뒤(또는 본인이 낸 것이 하나도 없으면 전부)에 팀장이 대신 넣거나 엑셀로 들어온 보고가 있으면 그중 가장 최근 날의 것을 쓴다.
+ * 마지막 날의 환자가 모두 다른 요일에만 고정된 사람이면 그 환자들을 그대로 쓰고(`fitDay`), 그래도 한 명도 없으면 그 앞의 것을 본다. 끝까지 없으면 까닭(why)을 준다.
+ */
+async function pickStart(db: D1Database, date: string, id: number, lunch: Config["lunch"]): Promise<{ start: StartReport; from: string } | { why: string }> {
+  type Row = { work_date: string; data: string; saved_at: string };
+  const [fixed, [own, rest]] = await Promise.all([readFixed(db, id), db.batch<Row>([
+    db.prepare("SELECT work_date, data, saved_at FROM own_starts WHERE member_id = ? ORDER BY saved_at DESC, work_date DESC LIMIT 30").bind(id),
+    db.prepare(`SELECT work_date, data, submitted_at saved_at FROM reports r WHERE member_id = ?1 AND kind = 'start' AND work_date < ?2
+      AND NOT EXISTS (SELECT 1 FROM own_starts o WHERE o.member_id = ?1 AND o.work_date = r.work_date) ORDER BY work_date DESC LIMIT 30`).bind(id, date)])]);
+  const read = (l: Row[]) => l.flatMap(r => { const data = readDraft(r.data); return data && named(data) ? [{ ...r, data }] : []; });
+  const mine = read(own.results), others = read(rest.results), last = mine[0]?.work_date ?? "";
+  const list = [...others.filter(r => r.work_date > last), ...mine, ...others.filter(r => r.work_date <= last)];
+  for (const r of list) {
+    // 엑셀로 들어온 보고는 낸 때가 없어 그날 아침으로 본다(그 뒤에 지운 고정 환자는 되살리지 않는다).
+    const start = fitDay(carryStart(r.data), r.work_date, date, fixed, lunch, r.saved_at || `${r.work_date}T00:00:00.000Z`);
+    if (named(start)) return { start, from: r.work_date };
+  }
+  const start = applyFixed(carryStart(null), null, date, fixed, lunch);
+  if (named(start)) return { start, from: "" };
+  return { why: list.length ? "지난 보고의 환자가 모두 고정을 지운 환자라 이날 넣을 환자가 없어요" : own.results.length + rest.results.length ? "지난 시작 전 보고에 환자가 한 명도 없어요" : "지금까지 저장된 시작 전 보고도, 이날의 고정 환자도 없어요" };
 }
 /** 그날부터 없앤다. 그날 이어지고 있던 것만 끝내고, 뒷날에 새로 불러온 것은 그대로 둔다. */
 const endLoaded = (db: D1Database, date: string, id: number, by = "") => db.prepare(`INSERT INTO loaded_starts (member_id, from_date, data, src_date, edited_by, updated_at)
@@ -1160,27 +1184,29 @@ async function loadedGuard(c: Context<Env>, date: unknown): Promise<Response | n
   return (date as string) > addDays(todayKst(), 366) ? bad(c, "1년 뒤까지만 할 수 있어요") : null;
 }
 const pickedIds = (v: unknown) => [...new Set((Array.isArray(v) ? v : []).map(Number))].filter(n => Number.isInteger(n) && n > 0).slice(0, 100);
-/** 고른 사람들의 마지막 제출 스케줄과 그날의 고정 환자를 그날부터 불러온다. 이미 그날 보고를 낸 사람과 낸 적이 없는 사람은 건너뛰고 이름을 알려 준다. */
+/** 고른 사람들의 마지막 스케줄과 그날의 고정 환자를 그날부터 불러온다. 이미 그날 보고를 낸 사람과 불러올 것이 없는 사람은 건너뛰고 이름과 까닭(skipped)을 알려 준다. */
 app.post("/schedule/loaded", async c => {
   const b = await body(c), no = await loadedGuard(c, b.date), db = c.env.DB, date = b.date as string, ids = pickedIds(b.ids);
   if (no) return no;
   if (!ids.length) return bad(c, "불러올 직원을 골라 주세요");
-  const [m, r] = await db.batch<{ id: number; name: string }>([
-    db.prepare("SELECT id, name FROM members WHERE active = 1"),
-    db.prepare("SELECT member_id id, '' name FROM reports WHERE work_date = ? AND kind = 'start'").bind(date),
+  const [m, r] = await db.batch<{ id: number; name: string; data: string }>([
+    db.prepare("SELECT id, name, '' data FROM members WHERE active = 1"),
+    db.prepare("SELECT member_id id, '' name, data FROM reports WHERE work_date = ? AND kind = 'start'").bind(date),
   ]);
-  const sent = new Set(r.results.map(x => x.id)), picked = m.results.filter(x => ids.includes(x.id)), done: string[] = [], has: string[] = [], none: string[] = [], jobs: D1PreparedStatement[] = [];
-  const lunch = (await readConfig(db)).lunch, last = await Promise.all(picked.map(x => (sent.has(x.id) ? null : freshStart(db, date, x.id, lunch))));
+  const sent = new Map(r.results.map(x => [x.id, x.data])), picked = m.results.filter(x => ids.includes(x.id)), done: { name: string; n: number; from: string }[] = [], skipped: { name: string; why: string }[] = [], jobs: D1PreparedStatement[] = [];
+  const lunch = (await readConfig(db)).lunch, last = await Promise.all(picked.map(x => (sent.has(x.id) ? null : pickStart(db, date, x.id, lunch))));
   picked.forEach((x, i) => {
-    if (sent.has(x.id)) { has.push(x.name); return; }
-    const s = last[i]?.start;
-    if (!s) { none.push(x.name); return; }
-    done.push(x.name);
+    const l = last[i];
+    if (!l) { const s = readDraft(sent.get(x.id) ?? ""), n = s ? named(s) : 0; skipped.push({ name: x.name, why: `이날 시작 전 보고가 이미 들어와 있어요(환자 ${n}명)${n ? "" : ". 환자를 넣으려면 표의 빈 칸을 눌러 주세요"}` }); return; }
+    if ("why" in l) { skipped.push({ name: x.name, why: l.why }); return; }
+    const s = l.start, list = listOf(s, x.id);
+    done.push({ name: x.name, n: list.length, from: l.from });
     jobs.push(db.prepare("DELETE FROM loaded_starts WHERE member_id = ? AND from_date > ?").bind(x.id, date),
-      putLoaded(db, date, x.id, { interval: s.interval, lunchOn: s.lunchOn, src_date: last[i]!.from, list: listOf(s, x.id) }, c.get("me").name));
+      putLoaded(db, date, x.id, { interval: s.interval, lunchOn: s.lunchOn, src_date: l.from, list }, c.get("me").name));
   });
   if (jobs.length) await db.batch(jobs);
-  return c.json({ done, has, none });
+  for (const id of ids) if (!picked.some(x => x.id === id)) skipped.push({ name: "", why: "지금은 없는 직원이 섞여 있어요. 새로고침해 주세요" });
+  return c.json({ done, skipped });
 });
 /** 불러온 스케줄을 옮기거나 고치거나 지운 것. base 는 화면이 읽었던 updated_at 이다. */
 app.put("/schedule/loaded", async c => {
