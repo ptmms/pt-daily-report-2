@@ -58,8 +58,8 @@ export const EQUIP_MAX = 8;
 export type Fee = { group: string; name: string; full: string; code: string; price: number };
 export type Weights = {
   schedule: number; am830O: number; am830X: number; missed: number;
-  /** 추가처방: extra 는 입원(구분을 안 고른 환자 포함), extraOut 은 외래. extraOutDays 면 외래 점수에 일수를 곱한다. */
-  extra: number; extraOut: number; extraOutDays: boolean;
+  /** 추가처방: extra 는 입원(구분을 안 고른 환자 포함), extraOut 은 외래. extraOutDays 면 외래 점수에 일수를, extraInStay 면 입원 점수에 치료항목 수가에서 고른 평균일수(stayOf)를 곱한다. */
+  extra: number; extraInStay: boolean; extraOut: number; extraOutDays: boolean;
   d3: number; tetrax: number; praise: number; complaint: number;
   incident: Record<string, number>; saturday: number; lunch: number; consult: number; experience: number; attendance: number;
   /** 보고를 안 낸 날(휴가·주말·팀 전체가 쉰 날은 빼고, 지난 날짜만) */
@@ -222,7 +222,7 @@ export const DEFAULT_CONFIG: Config = {
   items: [],
   fees: [],
   weights: {
-    schedule: 0, am830O: 2, am830X: 0, missed: 0, extra: 1, extraOut: 1, extraOutDays: true, d3: 1, tetrax: 1, praise: 5, complaint: -3,
+    schedule: 0, am830O: 2, am830X: 0, missed: 0, extra: 1, extraInStay: false, extraOut: 1, extraOutDays: true, d3: 1, tetrax: 1, praise: 5, complaint: -3,
     incident: { 근접오류: 0, 무해사건: 0, 위해사건: 0, 적신호사건: 0 }, saturday: 1, lunch: 1, consult: 1, experience: 1, attendance: 1,
     noStart: 0, noEnd: 0, noMissed: 0,
   },
@@ -686,10 +686,10 @@ export const itemTimes = (r: RxRow, item: string, cfg: Config) =>
 export const rxTimes = (r: RxRow, cfg: Config) => (r.again ? 0 : r.bid && (!r.items.length || r.items.some(it => itemTimes(r, it, cfg) === 2)) ? 2 : 1);
 export const rxHeads = (rows: RxRow[], cfg: Config) => filled(rows).reduce((n, r) => n + rxTimes(r, cfg), 0);
 
-/** 추가처방 점수: 입원과 외래의 명당 점수가 다르고, 외래는 설정에 따라 일수를 곱한다. */
+/** 추가처방 점수: 입원과 외래의 명당 점수가 다르고, 설정에 따라 외래는 일수를, 입원은 평균일수를 곱한다(구분을 안 고른 환자는 곱하지 않는다). */
 export const extraPoints = (rows: RxRow[], cfg: Config) => filled(rows).reduce((s, r) => {
   const w = cfg.weights;
-  return s + rxTimes(r, cfg) * (r.type === "외래" ? w.extraOut * (w.extraOutDays ? Math.max(1, r.span ?? r.days) : 1) : w.extra);
+  return s + rxTimes(r, cfg) * (r.type === "외래" ? w.extraOut * (w.extraOutDays ? Math.max(1, r.span ?? r.days) : 1) : w.extra * (w.extraInStay && r.type === "입원" ? stayOf(cfg) : 1));
 }, 0);
 /** 점심 치료의 치료실. 구분이 없던 예전 기록은 예전 점심 목록과 가장 많이 겹치는 치료실로 본다. */
 export function lunchGroup(r: LunchRow, cfg: Config) {

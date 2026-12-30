@@ -3,7 +3,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { useLocation } from "react-router";
 import NumField from "../../components/NumField";
 import { inputCls } from "../../components/fields";
-import { type BoardItem, type Config, isHidden, MAX_BOARD_ITEMS, LEADER_MENUS, type LeaderMenu, type CustomItem, DUE, FILL_KEYS, type FillKey, isDoer, itemLabel, GRANTS, INCIDENT_KINDS, MENU_HELP, MENU_LABEL, VIEW_MENUS, type View, type Views, viewsOf, ITEM_KEYS, ITEM_LABEL, ITEM_NO, OPEN_ROWS, OPEN_ROW_LABEL, openRowsOf, OTHER, rxDaysOf, type Fee, personColors, type RxGroup, type Member, PARTS, PART_COLOR, type Weights, dateKo, mergeConfig } from "../../domain";
+import { type BoardItem, type Config, isHidden, MAX_BOARD_ITEMS, LEADER_MENUS, type LeaderMenu, type CustomItem, DUE, FILL_KEYS, type FillKey, isDoer, itemLabel, GRANTS, INCIDENT_KINDS, MENU_HELP, MENU_LABEL, VIEW_MENUS, type View, type Views, viewsOf, ITEM_KEYS, ITEM_LABEL, ITEM_NO, OPEN_ROWS, OPEN_ROW_LABEL, openRowsOf, OTHER, rxDaysOf, stayOf, num, type Fee, personColors, type RxGroup, type Member, PARTS, PART_COLOR, type Weights, dateKo, mergeConfig } from "../../domain";
 import ColorChart from "../../components/ColorChart";
 import FeeExcel from "../../components/FeeExcel";
 import FeeTable from "../../components/FeeTable";
@@ -158,6 +158,9 @@ export default function Settings() {
     setCfg(c => c && { ...c, personColors: r.config.personColors }); setSessionConfig(r.config);
   }, `${members.find(m => m.id === id)?.name}님의 이름 색을 ${color ? "바꿨어요" : "처음 색으로 돌렸어요"}`);
   const w = cfg.weights, rxAuto = stay?.rx.days ?? 0;
+  // 「평균일수 곱하기」: 점수에는 저장된 쪽의 평균일수가 쓰인다. 위의 수가 칸에서 바꾸고 저장하지 않았으면 알린다.
+  const daysOf = (c: Config) => stayOf({ ...c, stayAuto: stay?.days ?? c.stayAuto, stayRx: rxAuto }), kept = savedCfg.current ?? cfg, stayDay = daysOf(kept), stayName = kept.stayMode === "discharge" && rxDaysOf({ ...kept, stayRx: rxAuto }) ? "추가처방 후 퇴원일까지의 평균" : "입원환자 평균 치료일수";
+  const noStay = stayName === "입원환자 평균 치료일수" && !kept.stayDays && !(stay?.days ?? kept.stayAuto), stayWait = daysOf(cfg) !== stayDay;
   const setW = (k: keyof Weights, v: number) => { if (w[k] !== v) patchScores({ ...cfg, weights: { ...w, [k]: v } }); };
   const staff = members.filter(m => m.role !== "leader");
   const active = (d: Delegation) => !d.revoked_at && d.start_date <= today && (!d.end_date || d.end_date >= today);
@@ -535,7 +538,7 @@ export default function Settings() {
       </Fold>
 
       <Fold id="weights" title="항목별 평가 점수" {...fold}>
-        <p className="mt-1 text-sm text-[#5B7180]">건당(또는 명당) 점수예요. ▲▼ 로 0.1점씩 바꾸거나 직접 적어요. 빼는 점수는 앞에 −를 붙여 주세요. 근태는 팀장이 넣은 점수에 곱해요. 외래 추가처방은 「일수 곱하기」를 켜면 점수 × 일수예요(1점, 3일이면 3점). 「보내지 않음」은 평일에 시작 전 보고는 {DUE.start}, 마감 보고는 {DUE.end}이 되도록 없으면 적용되고, 늦게 보내도 그대로 남아요. 제때 보낸 뒤 고친 보고는 괜찮아요. 휴가인 날, 주말, 팀에서 아무도 보고하지 않은 날(공휴일), 팀장은 빼요. <b className="font-semibold text-[#0B5862]">여기서 고친 것은 「설정 저장」을 누르지 않아도 바로 저장돼 현황판에 반영돼요.</b></p>
+        <p className="mt-1 text-sm text-[#5B7180]">건당(또는 명당) 점수예요. ▲▼ 로 0.1점씩 바꾸거나 직접 적어요. 빼는 점수는 앞에 −를 붙여 주세요. 근태는 팀장이 넣은 점수에 곱해요. 입원 추가처방은 「평균일수 곱하기」를 켜면 점수 × 「치료항목 수가」에서 고른 평균일수이고, 외래 추가처방은 「일수 곱하기」를 켜면 점수 × 일수예요(1점, 3일이면 3점). 「보내지 않음」은 평일에 시작 전 보고는 {DUE.start}, 마감 보고는 {DUE.end}이 되도록 없으면 적용되고, 늦게 보내도 그대로 남아요. 제때 보낸 뒤 고친 보고는 괜찮아요. 휴가인 날, 주말, 팀에서 아무도 보고하지 않은 날(공휴일), 팀장은 빼요. <b className="font-semibold text-[#0B5862]">여기서 고친 것은 「설정 저장」을 누르지 않아도 바로 저장돼 현황판에 반영돼요.</b></p>
         <p role="status" className={`mt-1 min-h-5 text-sm font-medium ${scoreMsg.startsWith("저장하지") ? "text-[#A42A22]" : "text-[#0B6B4F]"}`}>{scoreMsg}</p>
         <div className="mt-4 grid gap-x-8 gap-y-2 sm:grid-cols-2">
           {([
@@ -547,6 +550,15 @@ export default function Settings() {
           ] as [keyof Weights | `incident:${string}`, string][]).map(([k, l]) => (
             <div key={k} className="flex items-center justify-between gap-3 border-b border-[#EEF2F4] py-1.5 text-[15px]">
               <span>{l}
+                {k === "extra" && <>
+                  <button type="button" role="switch" aria-checked={w.extraInStay} onClick={() => patchScores({ ...cfg, weights: { ...w, extraInStay: !w.extraInStay } })}
+                    title={`켜면 점수 × ${stayName} ${num(stayDay)}일, 끄면 곱하지 않아요. 지난 점수도 다시 계산돼요`}
+                    className={`ml-2 rounded-md border px-2 py-0.5 text-[13px] font-medium ${w.extraInStay ? "border-[#0E6B78] bg-[#0E6B78] text-white" : "border-[#C9D6DE] bg-white text-[#3B5566] hover:border-[#0E6B78]"}`}>
+                    {w.extraInStay ? "✓ 평균일수 곱하기" : "평균일수 곱하기 꺼짐"}
+                  </button>
+                  <span className={`mt-0.5 block text-[13px] [word-break:keep-all] ${w.extraInStay ? "font-medium text-[#0B5862]" : "text-[#5B7180]"}`}>{w.extraInStay ? "" : "켜면 "}{num(w.extra)}점 × {num(stayDay)}일 = {num(w.extra * stayDay)}점 <span className="font-normal text-[#5B7180]">({noStay ? "평균일수 기록이 없어 1일" : stayName})</span></span>
+                  {stayWait && <span className="block text-[13px] text-[#8A4B00] [word-break:keep-all]">「치료항목 수가」에서 바꾼 평균일수({num(daysOf(cfg))}일)는 아래 「설정 저장」을 눌러야 점수에 들어가요.</span>}
+                </>}
                 {k === "extraOut" && (
                   <button type="button" role="switch" aria-checked={w.extraOutDays} onClick={() => patchScores({ ...cfg, weights: { ...w, extraOutDays: !w.extraOutDays } })}
                     title="켜면 점수 × 일수, 끄면 일수와 상관없이 한 번만 더해요"
