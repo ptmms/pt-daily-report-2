@@ -5,6 +5,7 @@ import { type Book, type Cell, tableSheet } from "./xl/book";
 import {
   type Config, type EndReport, boardKey, cleanDays, INCIDENT_KINDS, ITEM_KEYS, ITEM_LABEL, MAIN_TX, type Member, OTHER, type StartReport, datesBetween, emptyEnd, emptyStart, fee, fixIncident, metrics,
   normalizeEnd, normalizeStart, score,
+  duties,
 } from "../domain";
 import { dayIndex, reportingMembers, type RangeData } from "./adminData";
 
@@ -45,8 +46,8 @@ export function detailRows(date: string, name: string, startRaw: StartReport | u
     for (const r of e.extra) out.push(row(L.extra, { patient: r.name, type: r.type, kind: r.bid ? "BID" : "", sub: r.group, pick: r.items, text: r.etc, value: r.days || "" }));
     if (e.d3) out.push(row(L.d3, { value: Number(e.d3) }));
     if (e.tetrax) out.push(row(L.tetrax, { value: Number(e.tetrax) }));
-    for (const r of e.feedback) out.push(row(L.feedback, { patient: r.name, type: r.type, kind: r.kind, text: r.reason }));
-    for (const r of e.incidents) out.push(row(L.incident, { kind: r.kind, type: r.type, sub: r.reported ? "보고서 O" : "보고서 X", pick: r.items.map(x => (x === OTHER && r.etc.trim() ? `${OTHER}:${r.etc.trim().replace(/[,，]/g, " ")}` : x)), text: r.reason }));
+    for (const r of e.feedback) out.push(row(L.feedback, { patient: r.name, type: r.type, kind: r.kind || NO_KIND, text: r.reason }));
+    for (const r of e.incidents) out.push(row(L.incident, { kind: r.kind || NO_KIND, type: r.type, sub: r.reported ? "보고서 O" : "보고서 X", pick: r.items.map(x => (x === OTHER && r.etc.trim() ? `${OTHER}:${r.etc.trim().replace(/[,，]/g, " ")}` : x)), text: r.reason }));
     for (const r of e.saturday) out.push(row(L.saturday, { patient: r.name, type: r.type, kind: r.bid ? "BID" : "", sub: r.group, pick: r.items, text: r.etc }));
     for (const r of e.lunch) out.push(row(L.lunch, { patient: r.name, kind: r.staff ? "교직원" : "일반", type: r.type, sub: r.group, pick: r.items, text: r.etc }));
     for (const r of e.consults) out.push(row(L.consult, { patient: r.name, type: r.type, pick: r.topics, text: r.etc, exp: r.always }));
@@ -87,10 +88,11 @@ export function buildWorkbook(d: RangeData, from: string, to: string) {
     const day = idx.get(date, mem.id);
     const has = !!(day.start || day.end || day.attendance != null);
     if (!has && !day.board && !day.fill && !day.leave && !day.expected?.start && !day.expected?.end) continue;
-    const m = metrics(day, cfg), f = fee(day, cfg), s = score(day, cfg), vals = metricVals(m, cfg);
+    const m = metrics(day, cfg), f = fee(day, cfg), s = score(day, cfg), vals = metricVals(m, cfg), duty = duties(day, cfg);
     const memo = day.leave ? "휴가" : [
-      day.expected?.start && (!day.start ? "시작 전 보고 안 보냄" : day.late?.start && "시작 전 보고 늦음"),
-      day.expected?.end && (!day.end ? "마감 보고 안 보냄" : day.late?.end && "마감 보고 늦음"),
+      // 팀장이 「보내지 않음」을 없음으로 고친 날은 적지 않는다.
+      day.expected?.start && !!duty.noStart && (!day.start ? "시작 전 보고 안 보냄" : day.late?.start && "시작 전 보고 늦음"),
+      day.expected?.end && !!duty.noEnd && (!day.end ? "마감 보고 안 보냄" : day.late?.end && "마감 보고 늦음"),
     ].filter(Boolean).join(", ");
     daily.push([date, mem.part, mem.name, ...vals, f, s, memo]);
     detail.push(...detailRows(date, mem.name, day.start ?? undefined, day.end ?? undefined, day.attendance ?? undefined, cfg));
@@ -115,6 +117,8 @@ export function buildWorkbook(d: RangeData, from: string, to: string) {
 
 /** 빈양식의 예시 줄에 적는 이름. 올릴 때 읽지 않는다. */
 const EXAMPLE = "예시";
+/** 구분을 푼 칭찬/불만·환자사건 줄. 다시 올려도 풀린 채로 읽는다. */
+const NO_KIND = "구분 안 함";
 /** 빈양식: 머리글과 예시 몇 줄, 작성법 시트. */
 export function templateWorkbook(cfg: Config) {
   const rx0 = cfg.rxGroups[0], rooms = cfg.rxGroups.map(g => g.name).join("·");
@@ -225,11 +229,11 @@ export async function parseWorkbook(src: File | XLSX.WorkBook, members: Member[]
       case L.extra: end().extra.push(rx()); break;
       case L.d3: end().d3 = Number(value) || 0; break;
       case L.tetrax: end().tetrax = Number(value) || 0; break;
-      case L.feedback: end().feedback.push({ name: s(patient), type: pt(type), kind: s(kind) === "불만" ? "불만" : "칭찬", reason: s(text) }); break;
+      case L.feedback: end().feedback.push({ name: s(patient), type: pt(type), kind: s(kind) === NO_KIND ? "" : s(kind) === "불만" ? "불만" : "칭찬", reason: s(text) }); break;
       case L.incident: {
         const picks = list(pick), etc = picks.find(x => /^기타\s*[:：]/.test(x));
         end().incidents.push({
-          kind: fixIncident(s(kind)) || INCIDENT_KINDS[0], type: pt(type), reported: /O/i.test(s(sub)), reason: s(text),
+          kind: s(kind) === NO_KIND ? "" : fixIncident(s(kind)) || INCIDENT_KINDS[0], type: pt(type), reported: /O/i.test(s(sub)), reason: s(text),
           items: picks.map(x => (x === etc ? OTHER : x)), etc: etc?.replace(/^기타\s*[:：]\s*/, "") ?? "",
         });
         break;
