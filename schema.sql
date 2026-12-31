@@ -411,6 +411,15 @@ CREATE TABLE IF NOT EXISTS loaded_starts (
   PRIMARY KEY (member_id, from_date)
 );
 
+-- 장비사용에서만 옮긴 환자(JSON 목록, GearMove). 시간표와 시작 전 보고는 그대로 두고 장비사용에서 보이는 치료사, 시간, 장비만 바꾼다. member_id 는 시간표의 치료사다.
+CREATE TABLE IF NOT EXISTS gear_moves (
+  work_date TEXT NOT NULL,
+  member_id INTEGER NOT NULL,
+  data TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (work_date, member_id)
+);
+
 -- 전체스케줄의 실행취소·다시 실행. 한 사람(member_id)이 그날 화면에서 한 번 한 일마다 한 줄이고, changes 는 바뀐 줄의 앞뒤 값이다. undone 1 은 실행취소한 것. 하루가 지나면 지운다.
 CREATE TABLE IF NOT EXISTS schedule_undo (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

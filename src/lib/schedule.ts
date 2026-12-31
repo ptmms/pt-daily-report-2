@@ -1,5 +1,5 @@
 // 전체스케줄 화면과 엑셀이 같이 쓰는 계산.
-import { type Config, coverOf, type HalfLeave, type Leave, type Member, type Patient, type StartReport, emptyStart, fitEquip, halfOff, makeSlots, nameKey, normalizeStart, offHalves } from "../domain";
+import { type Config, type GearMove, coverOf, type HalfLeave, type Leave, type Member, type Patient, type StartReport, emptyStart, fitEquip, halfOff, makeSlots, nameKey, normalizeStart, offHalves } from "../domain";
 import { type Fixed, dowOf, fitDay, onDay } from "../fixed";
 
 export type Report = { member_id: number; data: StartReport; submitted_at: string; updated_at: string; edited_by: string };
@@ -52,7 +52,7 @@ export function followLoaded(s: StartReport, was: LoadedItem[], now: LoadedItem[
   next = addLoaded(next, add, id, cfg);
   return next;
 }
-export type DayData = { /** 내가 이날 되돌릴 수 있는 일과 다시 할 수 있는 일의 이름. 없으면 빈 글 */ undo: string; redo: string; /** 마감 보고의 미실시 환자(n 은 인원, BID 는 2). null 이면 이 사람에게는 「미」를 보이지 않는다 */ missed: { member_id: number; name: string; n: number }[] | null; /** 「미실시 팀장만 보기」 */ missOnly: boolean; /** 불러온 스케줄 */ loaded: Loaded[]; members: Member[]; /** 현황판에서 빼서 치료사 칸에는 없지만 장비사용에는 나오는 사람 */ away: Member[]; /** 장비를 고른, 아직 안 낸 시작 전 보고 */ drafts: { member_id: number; data: StartReport; updated_at: string }[]; reports: Report[]; leaves: (Leave & { updated_at?: string })[]; halves: (HalfLeave & { updated_at?: string })[]; events: { id: number; text: string }[]; /** 모두의 환자를 고칠 수 있는가(팀장, 위임, 설정에서 받은 권한) */ all: boolean };
+export type DayData = { /** 장비사용에서만 옮긴 환자들. member_id 는 시간표의 치료사 */ gears: { member_id: number; moves: GearMove[] }[]; /** 내가 이날 되돌릴 수 있는 일과 다시 할 수 있는 일의 이름. 없으면 빈 글 */ undo: string; redo: string; /** 마감 보고의 미실시 환자(n 은 인원, BID 는 2). null 이면 이 사람에게는 「미」를 보이지 않는다 */ missed: { member_id: number; name: string; n: number }[] | null; /** 「미실시 팀장만 보기」 */ missOnly: boolean; /** 불러온 스케줄 */ loaded: Loaded[]; members: Member[]; /** 현황판에서 빼서 치료사 칸에는 없지만 장비사용에는 나오는 사람 */ away: Member[]; /** 장비를 고른, 아직 안 낸 시작 전 보고 */ drafts: { member_id: number; data: StartReport; updated_at: string }[]; reports: Report[]; leaves: (Leave & { updated_at?: string })[]; halves: (HalfLeave & { updated_at?: string })[]; events: { id: number; text: string }[]; /** 모두의 환자를 고칠 수 있는가(팀장, 위임, 설정에서 받은 권한) */ all: boolean };
 
 /** 이 치료사의 그날 시작 전 보고. 아직 없으면 휴가·반차만 켠 빈 보고. */
 export function dayStart(d: DayData, memberId: number, date: string): { report?: Report; start: StartReport } {

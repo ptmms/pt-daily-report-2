@@ -3,7 +3,7 @@ import Handover from "../components/Handover";
 import EndReportForm from "../components/EndReportForm";
 import InstructionBox, { type Instruction } from "../components/InstructionBox";
 import ScheduleEditor from "../components/ScheduleEditor";
-import { isDoer, type EndReport, nameKey, HALF_LABEL, type Half, type HalfLeave, type Leave, type Patient, type Prefs, type StartReport, DUE, addDays, addMoved, carryStart, cleanPrefs, configFor, dateKo, emptyEnd, emptyStart, type EquipUse, equipOf, equipUses, sameTime, schedulePatients, halfOf, kindByHour, mergeStart, missedOf, normalizeEnd, syncMissed, normalizeStart, offHalves, onLeave, openRowsOf, timeKo, WEEKDAYS } from "../domain";
+import { isDoer, type EndReport, nameKey, HALF_LABEL, type Half, type HalfLeave, type Leave, type Patient, type Prefs, type StartReport, DUE, addDays, addMoved, carryStart, cleanPrefs, configFor, dateKo, emptyEnd, emptyStart, type EquipUse, type GearMove, gearUses, equipOf, equipUses, sameTime, schedulePatients, halfOf, kindByHour, mergeStart, missedOf, normalizeEnd, syncMissed, normalizeStart, offHalves, onLeave, openRowsOf, timeKo, WEEKDAYS } from "../domain";
 import { EVERY, type Fixed, applyFixed, dowOf, dropFixed, endedBy, fixedAt, fixedOf, followFixed, isLive, onDay } from "../fixed";
 import { ApiError, api } from "../lib/api";
 import { memoSig } from "../lib/handover";
@@ -341,8 +341,8 @@ export default function Report() {
   /** 그 시간에 그 장비를 쓰는 환자들: 다른 치료사는 서버에서 방금 읽고, 내 것은 화면에서 본다. */
   async function gearUsers(equip: string, time: string, skip: { t: string; i: number }) {
     const from = Number(time.slice(0, 2)) * 60 + Number(time.slice(3)), to = from + start.interval;
-    const r = await api<{ uses: (EquipUse & { member: number; staff: string })[] }>(`/api/equip/${date}`).catch(() => ({ uses: [] }));
-    const mine = equipUses(now.current.start, config.lunch).filter(u => u.time !== skip.t || u.i !== skip.i).map(u => ({ ...u, staff: me!.name }));
+    const r = await api<{ moves: GearMove[]; uses: (EquipUse & { member: number; staff: string })[] }>(`/api/equip/${date}`).catch(() => ({ moves: [], uses: [] }));
+    const mine = gearUses(now.current.start, config.lunch, r.moves).filter(u => u.home.time !== skip.t || u.i !== skip.i).map(u => ({ ...u, staff: me!.name }));
     return sameTime([...r.uses.filter(u => u.member !== me!.id), ...mine], equip, from, to);
   }
 
