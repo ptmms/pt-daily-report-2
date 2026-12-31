@@ -957,13 +957,13 @@ const putDraft = (db: D1Database, date: string, id: number, json: string, t: str
 app.get("/equip/:date", async c => {
   const { date } = c.req.param();
   if (!isDate(date)) return bad(c, "날짜를 골라 주세요");
-  const db = c.env.DB, cfg = await readConfig(db), [r, d, g, n] = await db.batch<{ id: number; name: string; data: string }>([
+  const db = c.env.DB, cfg = await readConfig(db), [r, d, g] = await db.batch<{ id: number; name: string; data: string }>([
     db.prepare("SELECT m.id, m.name, r.data FROM reports r JOIN members m ON m.id = r.member_id AND m.active = 1 WHERE r.work_date = ? AND r.kind = 'start'").bind(date),
     db.prepare("SELECT m.id, m.name, d.data FROM equip_drafts d JOIN members m ON m.id = d.member_id AND m.active = 1 WHERE d.work_date = ?").bind(date),
-    db.prepare("SELECT member_id id, '' name, data FROM gear_moves WHERE work_date = ?").bind(date), db.prepare("SELECT id, name, '' data FROM members WHERE active = 1"),
+    db.prepare("SELECT member_id id, '' name, data FROM gear_moves WHERE work_date = ?").bind(date),
   ]);
-  const moves = new Map(g.results.map(x => [x.id, readMoves(x.data)])), names = new Map(n.results.map(x => [x.id, x.name]));
-  const list = (x: { id: number; name: string }, s: StartReport) => gearUses(s, cfg.lunch, moves.get(x.id)).map(({ home: _, by, ...u }) => ({ ...u, member: x.id, staff: names.get(by ?? x.id) ?? x.name }));
+  const moves = new Map(g.results.map(x => [x.id, readMoves(x.data)]));
+  const list = (x: { id: number; name: string }, s: StartReport) => gearUses(s, cfg.lunch, moves.get(x.id)).map(({ home: _, away: __, ...u }) => ({ ...u, member: x.id, staff: x.name }));
   const sent = new Set(r.results.map(x => x.id)), read = (s: string): unknown => { try { return JSON.parse(s); } catch { return null; } };
   return c.json({ moves: moves.get(c.get("me").id) ?? [], uses: [
     ...r.results.flatMap(x => list(x, normalizeStart(read(x.data)))),
@@ -1150,14 +1150,13 @@ const putMoves = (db: D1Database, date: string, id: number, list: GearMove[]) =>
   : db.prepare("DELETE FROM gear_moves WHERE work_date = ? AND member_id = ?").bind(date, id));
 /** 화면이 보낸 옮기기를 확인한다. 틀렸으면 null. */
 const cleanMove = async (db: D1Database, v: unknown): Promise<(GearMove & { member: number }) | null> => {
-  const g = v as { member?: unknown; time?: unknown; name?: unknown; equip?: unknown; to?: { member?: unknown; time?: unknown; equip?: unknown } } | null, ids = new Set((await readConfig(db)).equipment.map(e => e.id)), member = Number(g?.member), by = Number(g?.to?.member), name = clean(g?.name, 60);
-  if (!g?.to || !name || !isClock(g.time) || !isClock(g.to.time) || !ids.has(String(g.equip)) || !ids.has(String(g.to.equip)) || !Number.isInteger(member) || !Number.isInteger(by)) return null;
-  if (!await db.prepare("SELECT 1 FROM members WHERE id = ? AND active = 1").bind(by).first()) return null;
-  return { member, time: g.time, name, equip: String(g.equip), to: { member: by, time: g.to.time, equip: String(g.to.equip) } };
+  const g = v as { member?: unknown; time?: unknown; name?: unknown; equip?: unknown; to?: { time?: unknown; equip?: unknown } } | null, ids = new Set((await readConfig(db)).equipment.map(e => e.id)), member = Number(g?.member), name = clean(g?.name, 60);
+  if (!g?.to || !name || !isClock(g.time) || !isClock(g.to.time) || !ids.has(String(g.equip)) || !ids.has(String(g.to.equip)) || !Number.isInteger(member)) return null;
+  return { member, time: g.time, name, equip: String(g.equip), to: { time: g.to.time, equip: String(g.to.equip) } };
 };
 /** 옮긴 것을 적는다. 시간표와 같은 자리로 되돌아왔으면 지운다. */
 async function saveMove(db: D1Database, date: string, { member, ...g }: GearMove & { member: number }) {
-  const old = await db.prepare("SELECT data FROM gear_moves WHERE work_date = ? AND member_id = ?").bind(date, member).first<{ data: string }>(), back = g.to.member === member && g.to.time === g.time && g.to.equip === g.equip;
+  const old = await db.prepare("SELECT data FROM gear_moves WHERE work_date = ? AND member_id = ?").bind(date, member).first<{ data: string }>(), back = g.to.time === g.time && g.to.equip === g.equip;
   const list = (old ? readMoves(old.data) : []).filter(m => !(m.time === g.time && m.equip === g.equip && nameKey(m.name) === nameKey(g.name)));
   await putMoves(db, date, member, back ? list : [...list, g]).run();
 }

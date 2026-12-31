@@ -548,22 +548,22 @@ export const equipUses = (s: StartReport, lunch: Config["lunch"]): EquipUse[] =>
     const { from, to } = coverOf(s, lunch, time, p, true);
     return p.equip && p.name.trim() && (p.inOff || !halfOff(s, part)) ? [{ time, i, from, to, name: p.name.trim(), equip: p.equip, ...(p.type ? { type: p.type } : {}), ...(p.missed ? { missed: true as const } : {}) }] : [];
   }));
-/** 장비사용에서만 옮긴 환자. time·name·equip 은 시간표(시작 전 보고)의 자리와 장비, to 는 장비사용에서 보일 치료사·시간·장비다. */
-export type GearMove = { time: string; name: string; equip: string; to: { member: number; time: string; equip: string } };
-export type GearUse = EquipUse & { /** 시간표의 시간과 장비 */ home: { time: string; equip: string }; /** 장비사용에서만 바꾼 치료사 */ by?: number };
+/** 장비사용에서만 옮긴 환자. time·name·equip 은 시간표(시작 전 보고)의 자리와 장비, to 는 장비사용에서 보일 시간·장비다. 치료사는 바뀌지 않는다. */
+export type GearMove = { time: string; name: string; equip: string; to: { time: string; equip: string } };
+export type GearUse = EquipUse & { /** 시간표의 시간과 장비 */ home: { time: string; equip: string }; /** 장비사용에서만 옮긴 환자 */ away: boolean };
 /** 장비를 쓰는 환자들에 장비사용에서 옮긴 것(moves)을 입힌다. 보고에서 시간, 이름, 장비가 바뀌었으면 맞는 것이 없어 보고대로 나온다. */
 export const gearUses = (s: StartReport, lunch: Config["lunch"], moves: GearMove[] = []): GearUse[] => {
   const left = [...moves];
   return equipUses(s, lunch).map(u => {
     const home = { time: u.time, equip: u.equip }, k = left.findIndex(m => m.time === u.time && m.equip === u.equip && nameKey(m.name) === nameKey(u.name));
-    if (k < 0) return { ...u, home };
+    if (k < 0) return { ...u, home, away: false };
     const { to } = left.splice(k, 1)[0], { from, to: end } = coverOf(s, lunch, to.time, s.slots[u.time][u.i], true);
-    return { ...u, time: to.time, equip: to.equip, from, to: end, home, by: to.member };
+    return { ...u, time: to.time, equip: to.equip, from, to: end, home, away: true };
   });
 };
-/** 저장된 목록을 읽는다. 모양이 틀린 것은 버린다. */
+/** 저장된 목록을 읽는다. 모양이 틀린 것과 자리가 그대로인 것은 버린다(첫 버전은 치료사만 바꾼 것도 적었다). */
 export const readMoves = (json: string): GearMove[] => {
-  try { const l: unknown = JSON.parse(json); return Array.isArray(l) ? l.filter(m => typeof m?.name === "string" && isClock(m.time) && isClock(m.to?.time) && typeof m.equip === "string" && typeof m.to.equip === "string" && Number.isInteger(m.to.member)) : []; } catch { return []; }
+  try { const l: unknown = JSON.parse(json); return Array.isArray(l) ? l.filter(m => typeof m?.name === "string" && isClock(m.time) && isClock(m.to?.time) && typeof m.equip === "string" && typeof m.to.equip === "string" && (m.to.time !== m.time || m.to.equip !== m.equip)).map(({ time, name, equip, to }) => ({ time, name, equip, to: { time: to.time, equip: to.equip } })) : []; } catch { return []; }
 };
 export const isClock = (v: unknown): v is string => typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
 /** 같은 시간에 그 장비를 쓰는 환자들(미실시는 뺀다) */
