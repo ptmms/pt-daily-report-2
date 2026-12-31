@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { shiftOf, type ActivityMark, type Config, activityPoints, type DayInput, type EndReport, type Fills, type HalfLeave, type Leave, type Member, type StartReport, dueNow, fillOf, fixFill, halfOf, isLate, mergeConfig, normalizeStart, onLeave, reportExpected, todayKst, withHalf } from "../domain";
+import { shiftOf, type ActivityMark, type Config, activityPoints, bidMissed, normalizeEnd, type DayInput, type EndReport, type Fills, type HalfLeave, type Leave, type Member, type StartReport, dueNow, fillOf, fixFill, halfOf, isLate, mergeConfig, normalizeStart, onLeave, reportExpected, todayKst, withHalf } from "../domain";
 import { api } from "./api";
 
 export type ReportRow = { work_date: string; member_id: number; kind: "start" | "end"; data: StartReport | EndReport; submitted_at: string; updated_at: string; edited_by: string };
@@ -95,6 +95,7 @@ export function dayIndex(d: RangeData, future = true) {
     if (r.kind === "start") { x.start = normalizeStart(r.data); x.startRow = r; } else { x.end = r.data as EndReport; x.endRow = r; }
     if (isLate(r)) x.late = { ...x.late, [r.kind]: true };
   }
+  for (const x of map.values()) if (x.start && x.end?.missed?.length) x.end = { ...x.end, missed: bidMissed(normalizeEnd(x.end).missed, x.start, d.config.lunch) };
   for (const a of d.attendance) get(a.work_date, a.member_id).attendance = a.score;
   for (const b of d.board) { const x = get(b.work_date, b.member_id); (x.board ??= {})[b.item_id] = b.value; }
   for (const k of d.activities ?? []) { const x = map.get(key(k.work_date, k.member_id)); if (x?.end) { x.mark = k; x.activity = activityPoints(k, x.end); } }

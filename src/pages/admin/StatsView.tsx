@@ -3,7 +3,7 @@ import type { ChartConfiguration } from "chart.js";
 import Chart from "../../components/Chart";
 import type { Screen } from "../../components/Screens";
 import Tip from "../../components/Tip";
-import { type Config, addDays, boardKey, ITEM_KEYS, ITEM_UNIT, dateKo, isHidden, itemLabel, type Member, PARTS, PART_COLOR, PERSON_COLORS, fee, metrics, num, offPoints, personColors, score, won } from "../../domain";
+import { type Config, addDays, boardKey, nameOf, orderedKeys, unitOf, dateKo, isHidden, type Member, PARTS, PART_COLOR, PERSON_COLORS, fee, metrics, num, offPoints, personColors, score, won } from "../../domain";
 import { type RangeData, dayIndex } from "../../lib/adminData";
 import { DIMS, breakdown, orderLabels } from "../../lib/breakdown";
 import { EXTRA_STATS, addBase, baseCounts, extraValue, fmtExtra, isExtra, isRate } from "../../lib/extraStats";
@@ -16,8 +16,7 @@ export const statMembers = (d: RangeData, withLeader: boolean) => d.members.filt
 
 export function itemList(cfg: Config) {
   return [
-    ...ITEM_KEYS.map(k => ({ key: k as string, label: itemLabel(cfg, k), unit: ITEM_UNIT[k] })),
-    ...cfg.items.map(i => ({ key: `custom:${i.id}`, label: i.label, unit: i.type === "number" ? "건" : i.type === "ox" ? "회" : "건" })),
+    ...orderedKeys(cfg).map(k => ({ key: k, label: nameOf(cfg, k), unit: unitOf(cfg, k) })),
     ...cfg.boardItems.map(i => ({ key: boardKey(i.id), label: i.label, unit: "점" })),
   ].filter(r => !isHidden(cfg, r.key)).concat([
     { key: "fee", label: "환산 수가", unit: "원" },

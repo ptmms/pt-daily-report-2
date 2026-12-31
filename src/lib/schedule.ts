@@ -4,7 +4,7 @@ import { type Fixed, dowOf, fitDay, onDay } from "../fixed";
 
 export type Report = { member_id: number; data: StartReport; submitted_at: string; updated_at: string; edited_by: string };
 /** 불러온 스케줄의 환자 한 명. member 는 지금 놓인 치료사(옮겼으면 주인과 다르다) */
-export type LoadedItem = { member: number; time: string; p: Patient };
+export type LoadedItem = { member: number; time: string; p: Patient; /** 여기에 놓을 때 그 치료사의 낸 보고에 이미 있던 같은 이름의 수. 서버만 적는다 */ n0?: number };
 /** 「스케줄 불러오기」로 불러온 한 사람(member_id)의 스케줄. 보고가 아니라 통계와 점수에는 들어가지 않고, 전체스케줄과 아직 안 낸 일일 보고에 채워진다 */
 export type Loaded = { member_id: number; updated_at: string; src_date: string; interval: 30 | 20; lunchOn: boolean; list: LoadedItem[]; /** 불러온 환자 수. 적던 보고에 이미 들어가 list 에서 뺀 환자도 센다 */ n?: number };
 export const LOADED_MAX = 300;
@@ -14,7 +14,7 @@ export function cleanLoaded(v: unknown): LoadedItem[] {
     const member = Number(x?.member), time = String(x?.time ?? "");
     if (!Number.isInteger(member) || member <= 0 || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return [];
     const p = normalizeStart({ slots: { [time]: [x.p] } }).slots[time]?.[0];
-    return p?.name.trim() ? [{ member, time, p: { name: p.name.trim().slice(0, 60), type: p.type, tx: p.tx, ...(p.equip ? { equip: p.equip } : {}), ...(p.long ? { long: p.long } : {}), ...(p.up ? { up: p.up } : {}) } }] : [];
+    return p?.name.trim() ? [{ member, time, p: { name: p.name.trim().slice(0, 60), type: p.type, tx: p.tx, ...(p.equip ? { equip: p.equip } : {}), ...(p.long ? { long: p.long } : {}), ...(p.up ? { up: p.up } : {}) }, ...(Number.isInteger(x.n0) && x.n0 >= 0 ? { n0: x.n0 as number } : {}) }] : [];
   });
 }
 /** 불러온 스케줄에서 id 의 칸에 놓인 환자들(list)을 s 에 더한다. 같은 칸에 같은 이름이 있으면 두 번 넣지 않는다. home 은 원래 치료사 */
@@ -52,7 +52,7 @@ export function followLoaded(s: StartReport, was: LoadedItem[], now: LoadedItem[
   next = addLoaded(next, add, id, cfg);
   return next;
 }
-export type DayData = { /** 마감 보고의 미실시 환자(n 은 인원, BID 는 2). null 이면 이 사람에게는 「미」를 보이지 않는다 */ missed: { member_id: number; name: string; n: number }[] | null; /** 「미실시 팀장만 보기」 */ missOnly: boolean; /** 불러온 스케줄 */ loaded: Loaded[]; members: Member[]; /** 현황판에서 빼서 치료사 칸에는 없지만 장비사용에는 나오는 사람 */ away: Member[]; /** 장비를 고른, 아직 안 낸 시작 전 보고 */ drafts: { member_id: number; data: StartReport; updated_at: string }[]; reports: Report[]; leaves: (Leave & { updated_at?: string })[]; halves: (HalfLeave & { updated_at?: string })[]; events: { id: number; text: string }[]; /** 모두의 환자를 고칠 수 있는가(팀장, 위임, 설정에서 받은 권한) */ all: boolean };
+export type DayData = { /** 내가 이날 되돌릴 수 있는 일과 다시 할 수 있는 일의 이름. 없으면 빈 글 */ undo: string; redo: string; /** 마감 보고의 미실시 환자(n 은 인원, BID 는 2). null 이면 이 사람에게는 「미」를 보이지 않는다 */ missed: { member_id: number; name: string; n: number }[] | null; /** 「미실시 팀장만 보기」 */ missOnly: boolean; /** 불러온 스케줄 */ loaded: Loaded[]; members: Member[]; /** 현황판에서 빼서 치료사 칸에는 없지만 장비사용에는 나오는 사람 */ away: Member[]; /** 장비를 고른, 아직 안 낸 시작 전 보고 */ drafts: { member_id: number; data: StartReport; updated_at: string }[]; reports: Report[]; leaves: (Leave & { updated_at?: string })[]; halves: (HalfLeave & { updated_at?: string })[]; events: { id: number; text: string }[]; /** 모두의 환자를 고칠 수 있는가(팀장, 위임, 설정에서 받은 권한) */ all: boolean };
 
 /** 이 치료사의 그날 시작 전 보고. 아직 없으면 휴가·반차만 켠 빈 보고. */
 export function dayStart(d: DayData, memberId: number, date: string): { report?: Report; start: StartReport } {

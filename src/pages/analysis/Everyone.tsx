@@ -9,7 +9,7 @@ import { compareTo, partInsights, personInsights, pointRows, teamInsights, weekd
 import { useSession } from "../../lib/session";
 import { useCap } from "../../lib/xl/cap";
 import { useAnalysis } from "./Layout";
-import { COMPARE_ITEMS } from "./Person";
+import { compareItems } from "./Person";
 import { ActivityCard, Card, FeeRanks, Insights, KpiCard, MissedRank, VoiceList, YearCompare } from "./ui";
 
 const CARDS = ["treated", "perDay", "missRate", "extra", "fee", "feePerDay", "score", "endRate"];
@@ -51,9 +51,9 @@ export default function Everyone({ part, onPick }: { part: string; onPick: (id: 
     const base = part ? team : p?.pd ? p : null, day = (x: typeof a, k: string) => (x.pd ? (x.m[k] ?? 0) / x.pd : 0);
     const items: ChartConfiguration = {
       type: "bar",
-      data: { labels: COMPARE_ITEMS.map(k => itemLabel(cfg, k)), datasets: [
-        { label: `${label} 1인 하루 평균`, data: COMPARE_ITEMS.map(k => day(a, k)), backgroundColor: part ? PART_COLOR[part] : "#0E6B78", borderRadius: 3 },
-        ...(base ? [{ label: part ? "팀 1인 하루 평균" : was, data: COMPARE_ITEMS.map(k => day(base, k)), backgroundColor: "#C9D6DE", borderRadius: 3 }] : []),
+      data: { labels: compareItems(cfg).map(k => itemLabel(cfg, k)), datasets: [
+        { label: `${label} 1인 하루 평균`, data: compareItems(cfg).map(k => day(a, k)), backgroundColor: part ? PART_COLOR[part] : "#0E6B78", borderRadius: 3 },
+        ...(base ? [{ label: part ? "팀 1인 하루 평균" : was, data: compareItems(cfg).map(k => day(base, k)), backgroundColor: "#C9D6DE", borderRadius: 3 }] : []),
       ] },
       options: { indexAxis: "y", plugins: { legend: { position: "bottom" } }, scales: { x: { beginAtZero: true } } },
     };

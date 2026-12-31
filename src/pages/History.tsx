@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import ExcelBar from "../components/ExcelBar";
-import { type Member, PART_COLOR, HALF_LABEL, dateKo, shiftMonth, periodRange, hasSevere, num, timeKo, won } from "../domain";
+import { type Member, PART_COLOR, HALF_LABEL, dateKo, itemLabel, shiftMonth, periodRange, hasSevere, num, timeKo, won } from "../domain";
 import { api } from "../lib/api";
 import { type HistoryData, type HistoryRow, historyDays } from "../lib/history";
 import { useSession } from "../lib/session";
@@ -78,7 +78,7 @@ export default function History({ fixed }: { fixed?: { from: string; to: string 
               <tr>
                 <th className="px-4 py-3 font-medium">날짜</th><th className="px-3 py-3 text-center font-medium">시작 전</th><th className="px-3 py-3 text-center font-medium">마감</th>
                 <th className="px-3 py-3 text-right font-medium">스케줄</th><th className="px-3 py-3 text-right font-medium">추가처방</th>
-                <th className="px-3 py-3 text-center font-medium">3D</th><th className="px-3 py-3 text-center font-medium">TETRAX</th><th className="px-3 py-3 text-right font-medium">상담</th>
+                <th className="px-3 py-3 text-center font-medium">3D</th><th className="px-3 py-3 text-center font-medium">TETRAX</th><th className="px-3 py-3 text-center font-medium [word-break:keep-all]">{itemLabel(config, "farmer")}</th><th className="px-3 py-3 text-right font-medium">상담</th>
                 <th className="px-3 py-3 text-right font-medium">환산 수가</th><th className="px-4 py-3 text-right font-medium">점수</th>
               </tr>
             </thead>
@@ -103,6 +103,7 @@ export default function History({ fixed }: { fixed?: { from: string; to: string 
                     <td className="px-3 py-3 text-right tabular-nums">{m.extra}</td>
                     <td className="px-3 py-3 text-center tabular-nums">{m.d3}</td>
                     <td className="px-3 py-3 text-center tabular-nums">{m.tetrax}</td>
+                    <td className="px-3 py-3 text-center tabular-nums">{m.farmer}</td>
                     <td className="px-3 py-3 text-right tabular-nums">{m.consult}</td>
                     <td className="px-3 py-3 text-right tabular-nums">{won(fee)}</td>
                     <td className="px-4 py-3 text-right font-semibold tabular-nums">{num(score)}</td>

@@ -60,7 +60,7 @@ export type Weights = {
   schedule: number; am830O: number; am830X: number; missed: number;
   /** 추가처방: extra 는 입원(구분을 안 고른 환자 포함), extraOut 은 외래. extraOutDays 면 외래 점수에 일수를, extraInStay 면 입원 점수에 치료항목 수가에서 고른 평균일수(stayOf)를 곱한다. */
   extra: number; extraInStay: boolean; extraOut: number; extraOutDays: boolean;
-  d3: number; tetrax: number; praise: number; complaint: number;
+  d3: number; tetrax: number; /** 여성 농업인 건당 */ farmer: number; praise: number; complaint: number;
   incident: Record<string, number>; saturday: number; lunch: number; consult: number; experience: number; attendance: number;
   /** 보고를 안 낸 날(휴가·주말·팀 전체가 쉰 날은 빼고, 지난 날짜만) */
   noStart: number; noEnd: number;
@@ -125,6 +125,8 @@ export type Config = {
   rxGroups: RxGroup[];
   /** 기본 항목 이름 바꾸기 (항목 키 → 새 이름) */
   itemLabels: Record<string, string>;
+  /** 보고 항목의 순서(ITEM_BLOCKS 의 key 와 custom:<id>). 없는 것은 원래 자리에 둔다(blockOrder) */
+  itemOrder: string[];
   /** 감춘 항목 키 (기본 항목, custom:<id>) */
   hidden: string[];
   /** 현황판에서 뺀 사람 id. 비어 있으면 모두 보인다(새 팀원은 기본으로 보임). */
@@ -222,7 +224,7 @@ export const DEFAULT_CONFIG: Config = {
   items: [],
   fees: [],
   weights: {
-    schedule: 0, am830O: 2, am830X: 0, missed: 0, extra: 1, extraInStay: false, extraOut: 1, extraOutDays: true, d3: 1, tetrax: 1, praise: 5, complaint: -3,
+    schedule: 0, am830O: 2, am830X: 0, missed: 0, extra: 1, extraInStay: false, extraOut: 1, extraOutDays: true, d3: 1, tetrax: 1, farmer: 0, praise: 5, complaint: -3,
     incident: { 근접오류: 0, 무해사건: 0, 위해사건: 0, 적신호사건: 0 }, saturday: 1, lunch: 1, consult: 1, experience: 1, attendance: 1,
     noStart: 0, noEnd: 0, noMissed: 0,
   },
@@ -237,6 +239,7 @@ export const DEFAULT_CONFIG: Config = {
     { name: "통증물리", items: ["Cryo", "IR", "US", "TENS", "EST", "Sim", "Com", "C-T", "L-T", "SO", "SS", "SP", "ESWT", "WP", "TTS", "ICP"], once: [] },
   ],
   itemLabels: {},
+  itemOrder: [],
   hidden: [],
   boardHidden: [],
   leaderOn: { schedule: true, noshow: true, stats: true, analysis: true },
@@ -382,6 +385,7 @@ export function mergeConfig(raw: Partial<Config> | null | undefined): Config {
     incidentItems: strList(c.incidentItems, DEFAULT_CONFIG.incidentItems),
     rxGroups: rx,
     itemLabels: c.itemLabels && typeof c.itemLabels === "object" ? Object.fromEntries(Object.entries(c.itemLabels).filter(([, v]) => typeof v === "string" && v.trim())) : {},
+    itemOrder: Array.isArray(c.itemOrder) ? [...new Set(c.itemOrder.filter(x => typeof x === "string" && x.length <= 80))].slice(0, 200) : [],
     hidden: Array.isArray(c.hidden) ? c.hidden.map(String) : [],
     boardHidden: cleanIds(c.boardHidden),
     // 예전의 「전체스케줄에도 적용하기」를 켜 두었던 설정은 전체스케줄에서 팀장을 뺀 채로 이어받는다.
@@ -426,6 +430,8 @@ export type EndReport = {
   extra: RxRow[];
   d3: number;
   tetrax: number;
+  /** 여성 농업인 건수 */
+  farmer: number;
   feedback: { name: string; type: PatientType; /** "" 는 구분을 푼 줄. 건수에 들어가지 않는다 */ kind: "" | "칭찬" | "불만"; reason: string }[];
   incidents: IncidentRow[];
   saturday: RxRow[];
@@ -438,7 +444,7 @@ export type EndReport = {
 };
 
 export const emptyEnd = (): EndReport => ({
-  am830: "", missed: [], extra: [], d3: 0, tetrax: 0, feedback: [], incidents: [], saturday: [], lunch: [], consults: [], activities: [], custom: {},
+  am830: "", missed: [], extra: [], d3: 0, tetrax: 0, farmer: 0, feedback: [], incidents: [], saturday: [], lunch: [], consults: [], activities: [], custom: {},
 });
 export const emptyStart = (): StartReport => ({ interval: 30, halfAm: false, halfPm: false, lunchOn: false, slots: {} });
 /** 인수인계 메모의 길이 */
@@ -591,6 +597,12 @@ export function mergeStart(...all: [base: StartReport, theirs: StartReport, mine
   return { interval: mine.interval, halfAm: pick(base.halfAm, theirs.halfAm, mine.halfAm), halfPm: pick(base.halfPm, theirs.halfPm, mine.halfPm), lunchOn: pick(base.lunchOn, theirs.lunchOn, mine.lunchOn), slots };
 }
 
+/** theirs 에서 새로 생긴, 다른 치료사에게서 옮겨 온 환자(home)만 mine 에 더한다. mergeStart 로 합칠 수 없을 때 쓴다. */
+export function addMoved(base: StartReport, theirs: StartReport, mine: StartReport): StartReport {
+  const out = structuredClone(normalizeStart(mine)), has = (s: StartReport, t: string, n: string) => (s.slots[t] ?? []).some(p => nameKey(p.name) === nameKey(n));
+  for (const [t, l] of Object.entries(theirs.slots)) for (const p of l) if (p.home !== undefined && p.name.trim() && !has(base, t, p.name) && !has(out, t, p.name)) out.slots[t] = [...(out.slots[t] ?? []).filter(x => x.name.trim()), p];
+  return out;
+}
 /** 환자이름에 CPT 라고 적은 줄인가(대소문자·전각 상관없음). 전체스케줄에 옅은 빗금이 깔린다. */
 export const isCpt = (name: string) => /CPT/i.test(name.normalize("NFKC"));
 /** 이름에 CPT 를 적는 순간 입원이 골라진다. 그 뒤 직접 바꾼 구분은 다시 건드리지 않는다. */
@@ -608,6 +620,24 @@ export function missedOf(s: StartReport, lunch: Config["lunch"]): MissedRow[] {
     else rows.push({ name: p.name.trim(), type: p.type, bid: false, reason: "", etc: "", auto: true });
   }
   return rows;
+}
+/**
+ * 하루에 두 번 치료하는 입원환자의 미실시는 두 명으로 센다. 셈할 때만 쓰고 저장하지 않는다.
+ * 마감 보고에 이름만 한 번 적고 BID 를 고르지 않았어도, 시작 전 보고의 스케줄에 두 번 있으면 BID 로 본다. 미실시를 체크한 시간이 한 번뿐이면(한 번은 치료했으면) 한 명이다.
+ */
+export function bidMissed(rows: MissedRow[], s: StartReport | null | undefined, lunch: Config["lunch"]): MissedRow[] {
+  if (!s || !rows.some(r => r.name.trim() && !r.bid && r.type !== "외래")) return rows;
+  const seen = new Map<string, { n: number; off: number; inn: boolean }>(), written = new Map<string, number>();
+  for (const p of schedulePatients(s, lunch)) {
+    if (p.type === "외래") continue;
+    const k = nameKey(p.name), x = seen.get(k) ?? { n: 0, off: 0, inn: false };
+    seen.set(k, { n: x.n + 1, off: x.off + (p.missed ? 1 : 0), inn: x.inn || p.type === "입원" });
+  }
+  for (const r of rows) written.set(nameKey(r.name), (written.get(nameKey(r.name)) ?? 0) + 1);
+  return rows.map(r => {
+    const x = !r.bid && r.name.trim() && r.type !== "외래" ? seen.get(nameKey(r.name)) : undefined;
+    return x && x.n >= 2 && x.off !== 1 && (x.inn || r.type === "입원") && written.get(nameKey(r.name)) === 1 ? { ...r, bid: true, type: "입원" as const } : r;
+  });
 }
 /**
  * 새로 적은 환자(t 시간의 i 번째)와 같은 이름이 이미 있는가. 외래는 오전과 오후에 함께 있을 때, 입원은 오전끼리나 오후끼리 두 번 있을 때다
@@ -699,23 +729,43 @@ export function lunchGroup(r: LunchRow, cfg: Config) {
   return g && r.items.every(x => x === OTHER || g.items.includes(x)) ? g.name : "";
 }
 
-/** 보고 항목. 일일 보고 화면의 순서이고, 현황판의 행·통계의 항목·설정의 점수도 이 순서다. */
+/** 보고 항목. 일일 보고 화면의 순서(설정의 itemOrder 로 바꾸면 orderedKeys)이고, 현황판의 행·통계의 항목·설정의 점수도 이 순서다. */
 export const ITEM_KEYS = [
-  "schedule", "am830", "missed", "d3", "tetrax", "lunch", "saturday", "extra", "consult", "experience", "praise", "complaint", "incident", "activity", "attendance",
+  "schedule", "am830", "missed", "d3", "tetrax", "lunch", "farmer", "saturday", "extra", "consult", "experience", "praise", "complaint", "incident", "activity", "attendance",
 ] as const;
 export type ItemKey = (typeof ITEM_KEYS)[number];
 export const ITEM_LABEL: Record<ItemKey, string> = {
   schedule: "시간별 환자 스케줄", am830: "08:30 환자 치료", missed: "미실시 환자", extra: "추가처방", d3: "업무자동화 (3D)",
   tetrax: "업무자동화 (TETRAX)", praise: "칭찬", complaint: "불만", incident: "환자사건", saturday: "토요외래",
-  lunch: "점심시간 치료", consult: "환자상담", experience: "환자경험 설명", activity: "기타 활동", attendance: "근태확인",
+  lunch: "점심시간 치료", farmer: "여성 농업인", consult: "환자상담", experience: "환자경험 설명", activity: "기타 활동", attendance: "근태확인",
 };
-export const ITEM_NO: Record<ItemKey, string> = {
-  schedule: "1", am830: "2", missed: "3", d3: "4", tetrax: "4", lunch: "5", saturday: "6", extra: "7",
-  consult: "8", experience: "8", praise: "9", complaint: "9", incident: "10", activity: "11", attendance: "12",
-};
+/** 순서를 바꾸는 단위. 마감 보고 화면에서 한 칸에 함께 적는 항목은 같이 움직인다. 스케줄은 맨 앞, 근태확인은 맨 뒤에 둔다. */
+export const ITEM_BLOCKS: { key: string; items: ItemKey[] }[] = [
+  { key: "am830", items: ["am830"] }, { key: "missed", items: ["missed"] }, { key: "auto", items: ["d3", "tetrax"] }, { key: "lunch", items: ["lunch"] }, { key: "farmer", items: ["farmer"] }, { key: "saturday", items: ["saturday"] },
+  { key: "extra", items: ["extra"] }, { key: "consult", items: ["consult", "experience"] }, { key: "feedback", items: ["praise", "complaint"] }, { key: "incident", items: ["incident"] }, { key: "activity", items: ["activity"] },
+];
+type Ordered = Pick<Config, "itemOrder" | "items">;
+/** 설정에서 정한 묶음의 순서. 저장한 뒤 생긴 항목은 원래 바로 앞에 있던 것 뒤에 넣고, 없어진 항목은 뺀다. */
+export function blockOrder(cfg: Ordered): string[] {
+  const all = [...ITEM_BLOCKS.map(b => b.key), ...cfg.items.map(i => `custom:${i.id}`)], out = cfg.itemOrder.filter(k => all.includes(k));
+  all.forEach((k, i) => { if (!out.includes(k)) out.splice(i ? out.indexOf(all[i - 1]) + 1 : 0, 0, k); });
+  return out;
+}
+/** 묶음에 든 항목의 열쇠 */
+export const blockItems = (key: string): string[] => ITEM_BLOCKS.find(b => b.key === key)?.items ?? [key];
+/** 현황판·통계·분석·엑셀에 늘어놓는 보고 항목의 차례(추가한 항목 포함) */
+export const orderedKeys = (cfg: Ordered): string[] => ["schedule", ...blockOrder(cfg).flatMap(blockItems), "attendance"];
+/** 항목 앞에 붙는 번호 */
+export function itemNos(cfg: Ordered): Record<string, string> {
+  const l = blockOrder(cfg);
+  return { schedule: "1", ...Object.fromEntries(l.flatMap((b, i) => blockItems(b).map(k => [k, String(i + 2)]))), attendance: String(l.length + 2) };
+}
+/** 항목의 이름과 단위. 추가한 항목도 된다. */
+export const nameOf = (cfg: Pick<Config, "itemLabels" | "items">, key: string) => (key.startsWith("custom:") ? cfg.items.find(i => `custom:${i.id}` === key)?.label ?? key : itemLabel(cfg as Config, key));
+export const unitOf = (cfg: Pick<Config, "items">, key: string) => (key.startsWith("custom:") ? (cfg.items.find(i => `custom:${i.id}` === key)?.type === "ox" ? "회" : "건") : ITEM_UNIT[key as ItemKey]);
 export const ITEM_UNIT: Record<ItemKey, string> = {
   schedule: "명", am830: "회", missed: "명", extra: "명", d3: "건", tetrax: "건", praise: "건", complaint: "건",
-  incident: "건", saturday: "명", lunch: "명", consult: "건", experience: "명", activity: "건", attendance: "점",
+  incident: "건", saturday: "명", lunch: "명", farmer: "건", consult: "건", experience: "명", activity: "건", attendance: "점",
 };
 
 export type Expected = { start: boolean; end: boolean };
@@ -761,6 +811,7 @@ export function metrics(day: DayInput, cfg: Config): Metrics {
     extra: e ? rxHeads(e.extra, cfg) : 0,
     d3: e ? Number(e.d3) || 0 : 0,
     tetrax: e ? Number(e.tetrax) || 0 : 0,
+    farmer: e ? Number(e.farmer) || 0 : 0,
     praise: e ? e.feedback.filter(f => f.kind === "칭찬" && (f.name || f.reason)).length : 0,
     complaint: e ? e.feedback.filter(f => f.kind === "불만" && (f.name || f.reason)).length : 0,
     incident: e ? e.incidents.filter(i => i.kind).length : 0,
@@ -841,7 +892,7 @@ export function meanFills(rows: DoneRow[], members: Person[], leaves: Leave[], w
 }
 /**
  * 이 사람의 그날에 평균을 넣을 항목. 한 건수가 평균보다 적으면 평균까지 올리고, 많으면 그대로 둔다(넣지 않는다).
- * 맡은 사람은 마감 보고를 냈을 때만 올린다(안 냈으면 0). 점심시간 치료는 「당일근무」가 아니면 맡지 않은 날이라, 맡은 사람도 보고와 상관없이 평균을 받는다. 맡지 않은 사람은 보고와 상관없이 일한 날이면 넣는다(팀장은 맡은 항목만). 휴가인 날은 아무것도 넣지 않는다.
+ * 업무자동화(3D·TETRAX)를 맡은 사람은 적은 건수가 있을 때만 올린다(건수가 없거나 마감 보고를 안 냈으면 0점). 점심시간 치료는 「당일근무」가 아니면 맡지 않은 날이라, 맡은 사람도 보고와 상관없이 평균을 받는다. 맡지 않은 사람은 보고와 상관없이 일한 날이면 넣는다(팀장은 맡은 항목만). 휴가인 날은 아무것도 넣지 않는다.
  */
 export function fillOf(fills: Fills | undefined, date: string, m: Person | undefined, end: unknown, shift: DayInput["shift"], cfg: Config): Fill | undefined {
   if (!fills || !m || shift !== "on") return undefined;
@@ -851,7 +902,7 @@ export function fillOf(fills: Fills | undefined, date: string, m: Person | undef
     const mean = fills[k]?.[date];
     if (!mean) continue;
     e ??= doneOf(end);
-    if (isDoer(cfg, k, m) ? k !== "lunch" && !end : m.role === "leader" && !(k === "lunch" && e.duty)) continue;
+    if (isDoer(cfg, k, m) ? k !== "lunch" && !e[k] : m.role === "leader" && !(k === "lunch" && e.duty)) continue;
     if (e[k] < mean) out[k] = mean;
   }
   return Object.keys(out).length ? out : undefined;
@@ -894,7 +945,7 @@ export const round1 = (n: number) => (Math.sign(n) * Math.round(Math.abs(n) * 10
 export function itemPoints(day: DayInput, cfg: Config): Record<string, number> {
   const m = boardMetrics(day, cfg), w = cfg.weights, e = day.end ? tallyEnd(day.end) : null, out: Record<string, number> = {};
   const put = (k: string, v: number) => { const p = round1(v); if (p && !cfg.hidden.includes(k)) out[k] = p; };
-  for (const k of ["schedule", "missed", "d3", "tetrax", "lunch", "saturday", "consult", "experience", "praise", "complaint", "attendance"] as const) put(k, m[k] * w[k]);
+  for (const k of ["schedule", "missed", "d3", "tetrax", "lunch", "farmer", "saturday", "consult", "experience", "praise", "complaint", "attendance"] as const) put(k, m[k] * w[k]);
   put("am830", e?.am830 === "O" ? w.am830O : e?.am830 === "X" ? w.am830X : 0);
   put("extra", extraPoints(e?.extra ?? [], cfg));
   put("incident", (e?.incidents ?? []).reduce((n, i) => n + (w.incident[i.kind] ?? 0), 0));

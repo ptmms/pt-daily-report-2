@@ -3,7 +3,7 @@ import Handover from "../components/Handover";
 import EndReportForm from "../components/EndReportForm";
 import InstructionBox, { type Instruction } from "../components/InstructionBox";
 import ScheduleEditor from "../components/ScheduleEditor";
-import { isDoer, type EndReport, nameKey, HALF_LABEL, type Half, type HalfLeave, type Leave, type Patient, type Prefs, type StartReport, DUE, addDays, carryStart, cleanPrefs, configFor, dateKo, emptyEnd, emptyStart, type EquipUse, equipOf, equipUses, sameTime, schedulePatients, halfOf, kindByHour, mergeStart, missedOf, normalizeEnd, syncMissed, normalizeStart, offHalves, onLeave, openRowsOf, timeKo, WEEKDAYS } from "../domain";
+import { isDoer, type EndReport, nameKey, HALF_LABEL, type Half, type HalfLeave, type Leave, type Patient, type Prefs, type StartReport, DUE, addDays, addMoved, carryStart, cleanPrefs, configFor, dateKo, emptyEnd, emptyStart, type EquipUse, equipOf, equipUses, sameTime, schedulePatients, halfOf, kindByHour, mergeStart, missedOf, normalizeEnd, syncMissed, normalizeStart, offHalves, onLeave, openRowsOf, timeKo, WEEKDAYS } from "../domain";
 import { EVERY, type Fixed, applyFixed, dowOf, dropFixed, endedBy, fixedAt, fixedOf, followFixed, isLive, onDay } from "../fixed";
 import { ApiError, api } from "../lib/api";
 import { memoSig } from "../lib/handover";
@@ -224,21 +224,24 @@ export default function Report() {
   // 아직 내지도 적어 두지도 않은 날이면, 전체스케줄에서 불러오거나 바꾼 스케줄을 따라간다. 적던 것이 있으면 바뀐 환자만 합치고, 합칠 수 없으면 그대로 둔다.
   async function follow(r: Remote | null) {
     if (!me) return;
-    if (r || now.current.saved || sync.current.at || sending.current || date < today || (now.current.dirty && !sync.current.loaded)) return;
+    if (r || now.current.saved || sync.current.at || sending.current || date < today) return;
     const next = await api<{ loaded: StartReport | null }>(`/api/reports/last-start?date=${date}`).catch(() => null);
     if (day.current !== date || !next || now.current.saved || sync.current.at || sending.current) return;
     const l = next.loaded && fitOff(normalizeStart(next.loaded), off.current), base = sync.current;
     if (!l) { if (base.loaded && !now.current.dirty) setAgain(x => x + 1); return; }
     if (base.loaded && JSON.stringify(carryStart(l)) === JSON.stringify(carryStart(base.data))) return;
     if (now.current.dirty) {
-      const m = base.loaded ? mergeStart(base.data, l, now.current.start) : null;
-      if (!m) return;
+      // 합칠 수 없으면 다른 치료사에게서 옮겨 온 환자만이라도 넣는다. 그대로 내면 명단에서 빠진다.
+      const m = mergeStart(base.data, l, now.current.start) ?? addMoved(base.data, l, now.current.start);
+      if (JSON.stringify(m) === JSON.stringify(normalizeStart(now.current.start))) { sync.current = { at: "", data: l, loaded: true }; return; }
       now.current.start = m; setStart(m); writeDraft(draftKey(me.id, date, "start"), { ...m, off: off.current }); setSync({ at: "", data: l, loaded: true }, true);
     } else { sync.current = { at: "", data: l, loaded: true }; now.current.start = l; setStart(l); }
     setNote(LOADED_NOTE);
   }
   const followNow = useRef(follow);
   followNow.current = follow;
+  // 이 브라우저에 적던 것이 있으면, 화면을 열자마자 그 사이 옮겨 온 환자가 있는지 본다.
+  useEffect(() => { if (loaded && now.current.dirty) void followNow.current(null); }, [loaded]);
   // 20초마다 부르는 곳에서도 지금 화면의 마감 보고를 보게 한다.
   const joinNow = useRef(join);
   joinNow.current = join;
@@ -441,7 +444,7 @@ export default function Report() {
         // 화면을 켜 둔 사이 휴가나 반차가 바뀌었을 수 있어, 보내기 직전에 한 번 더 맞춘다. 서버도 휴가대로 맞춘다.
         const o = await readOff(me!.id).catch(() => null);
         // 전체스케줄에서 방금 바뀐 것이 있으면 덮어쓰지 않고 합쳐서 낸다. 합칠 수 없으면 알리고 멈춘다(알림을 보고 다시 누르면 지금 화면대로 낸다).
-        if (!fresh) { const r = await readServer().catch(() => null); if (!join(r)) { setMsg({ error: "고치는 사이에 전체스케줄에서 내 스케줄이 바뀌었어요. 위의 알림을 확인해 주세요" }); window.scrollTo({ top: 0, behavior: "smooth" }); return; } if (sync.current.loaded) await follow(r); }
+        if (!fresh) { const r = await readServer().catch(() => null); if (!join(r)) { setMsg({ error: "고치는 사이에 전체스케줄에서 내 스케줄이 바뀌었어요. 위의 알림을 확인해 주세요" }); window.scrollTo({ top: 0, behavior: "smooth" }); return; } await follow(r); }
         const mine = now.current.start;
         data = o ? fitOff(mine, o.off, off.current) : mine;
         if (o) { o.show(); off.current = o.off; }
@@ -540,7 +543,7 @@ export default function Report() {
       <fieldset disabled={!editable || !loaded || (ahead && tab === "end")} className="mt-3 rounded-lg bg-white px-3 py-1 shadow-[0_0_0_1px_#DCE5EA] sm:px-5">
         {tab === "start"
           ? <div className="py-3"><ScheduleEditor key={date} askSame pin={pin} value={start} onChange={changeStart} withMissed equipment={equipment} gearUsers={gearUsers} config={config} onLoadPrevious={editable ? loadPrevious : undefined} busy={busy} halfLocked={leave || !!half} /></div>
-          : <EndReportForm value={end} onChange={update("end", setEnd)} config={endConfig} date={date} part={me.part} lunchHost={config.roomFill.lunch && isDoer(config, "lunch", me)} open={openRowsOf(config, me)} prefs={prefs} onPrefs={savePrefs} onMissedName={fillReasons} missedFrom={missedFrom} />}
+          : <EndReportForm value={end} onChange={update("end", setEnd)} config={endConfig} date={date} part={me.part} lunchHost={config.roomFill.lunch && isDoer(config, "lunch", me)} open={openRowsOf(config, me)} prefs={prefs} onPrefs={savePrefs} onMissedName={fillReasons} missedFrom={missedFrom} start={start} />}
       </fieldset>
 
       {editable && !(ahead && tab === "end") && (

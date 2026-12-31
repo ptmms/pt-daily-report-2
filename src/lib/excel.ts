@@ -3,7 +3,7 @@
 import * as XLSX from "xlsx";
 import { type Book, type Cell, tableSheet } from "./xl/book";
 import { lunchOnDuty, offPoints,
-  type Config, type EndReport, boardKey, cleanDays, INCIDENT_KINDS, ITEM_KEYS, ITEM_LABEL, MAIN_TX, type Member, OTHER, type StartReport, datesBetween, emptyEnd, emptyStart, fee, fixIncident, metrics,
+  type Config, type EndReport, boardKey, cleanDays, INCIDENT_KINDS, type ItemKey, ITEM_LABEL, nameOf, orderedKeys, MAIN_TX, type Member, OTHER, type StartReport, datesBetween, emptyEnd, emptyStart, fee, fixIncident, metrics,
   normalizeEnd, normalizeStart, score,
   duties,
 } from "../domain";
@@ -15,7 +15,7 @@ export { download } from "./xl/book";
 const WIDTHS = [12, 8, 12, 10, 10, 16, 30, 8, 10, 24, 10];
 
 const L = {
-  schedule: "스케줄", startFlag: "근무구분", am830: "08:30 치료", missed: "미실시", extra: "추가처방", d3: "3D", tetrax: "TETRAX", feedback: "칭찬/불만",
+  schedule: "스케줄", startFlag: "근무구분", am830: "08:30 치료", missed: "미실시", extra: "추가처방", d3: "3D", tetrax: "TETRAX", farmer: "여성 농업인", feedback: "칭찬/불만",
   incident: "환자사건", saturday: "토요외래", lunch: "점심치료", consult: "환자상담", activity: "기타 활동", attendance: "근태확인",
 };
 const FLAGS = { halfAm: "오전반휴", halfPm: "오후반휴", lunchOn: "점심시간 활성화" } as const;
@@ -47,6 +47,7 @@ export function detailRows(date: string, name: string, startRaw: StartReport | u
     for (const r of e.extra) out.push(row(L.extra, { patient: r.name, type: r.type, kind: r.bid ? "BID" : "", sub: r.group, pick: r.items, text: r.etc, value: r.days || "" }));
     if (e.d3) out.push(row(L.d3, { value: Number(e.d3) }));
     if (e.tetrax) out.push(row(L.tetrax, { value: Number(e.tetrax) }));
+    if (e.farmer) out.push(row(L.farmer, { value: Number(e.farmer) }));
     for (const r of e.feedback) out.push(row(L.feedback, { patient: r.name, type: r.type, kind: r.kind || NO_KIND, text: r.reason }));
     for (const r of e.incidents) out.push(row(L.incident, { kind: r.kind || NO_KIND, type: r.type, sub: r.reported ? "보고서 O" : "보고서 X", pick: r.items.map(x => (x === OTHER && r.etc.trim() ? `${OTHER}:${r.etc.trim().replace(/[,，]/g, " ")}` : x)), text: r.reason }));
     for (const r of e.saturday) out.push(row(L.saturday, { patient: r.name, type: r.type, kind: r.bid ? "BID" : "", sub: r.group, pick: r.items, text: r.etc }));
@@ -64,8 +65,8 @@ export function detailRows(date: string, name: string, startRaw: StartReport | u
   return out;
 }
 
-const metricHead = (cfg: Config) => [...ITEM_KEYS.map(k => ITEM_LABEL[k]), ...cfg.items.map(i => i.label), ...cfg.boardItems.map(i => i.label)];
-const metricVals = (m: Record<string, number>, cfg: Config) => [...ITEM_KEYS.map(k => m[k] ?? 0), ...cfg.items.map(i => m[`custom:${i.id}`] ?? 0), ...cfg.boardItems.map(i => m[boardKey(i.id)] ?? 0)];
+const metricHead = (cfg: Config) => [...orderedKeys(cfg).map(k => ITEM_LABEL[k as ItemKey] ?? nameOf(cfg, k)), ...cfg.boardItems.map(i => i.label)];
+const metricVals = (m: Record<string, number>, cfg: Config) => [...orderedKeys(cfg).map(k => m[k] ?? 0), ...cfg.boardItems.map(i => m[boardKey(i.id)] ?? 0)];
 
 export const newBook = (): Book => [];
 export const addSheet = (wb: Book, name: string, rows: Cell[][], widths: number[]) => { wb.push(tableSheet(name, rows, widths)); };
@@ -75,7 +76,7 @@ export function detailSheet(d: RangeData, from: string, to: string): Cell[][] {
   const idx = dayIndex(d), out: Cell[][] = [DETAIL_HEAD], members = reportingMembers(d.members, d.reports);
   for (const date of datesBetween(from, to)) for (const m of members) {
     const day = idx.get(date, m.id);
-    if (day.start || day.end || day.attendance != null) out.push(...detailRows(date, m.name, day.start ?? undefined, day.end ?? undefined, day.attendance ?? undefined, d.config));
+    if (day.start || day.end || day.attendance != null) out.push(...detailRows(date, m.name, day.start ?? undefined, (day.endRow?.data as EndReport | undefined), day.attendance ?? undefined, d.config));
   }
   return out;
 }
@@ -97,7 +98,7 @@ export function buildWorkbook(d: RangeData, from: string, to: string) {
       day.expected?.end && !!duty.noEnd && (!day.end ? "마감 보고 안 보냄" : day.late?.end && "마감 보고 늦음"),
     ].filter(Boolean).join(", ");
     daily.push([date, mem.part, mem.name, ...vals, f, s, memo]);
-    detail.push(...detailRows(date, mem.name, day.start ?? undefined, day.end ?? undefined, day.attendance ?? undefined, cfg));
+    detail.push(...detailRows(date, mem.name, day.start ?? undefined, (day.endRow?.data as EndReport | undefined), day.attendance ?? undefined, cfg));
     const t = totals.get(mem.id) ?? { days: 0, m: vals.map(() => 0), fee: 0, score: 0 };
     if (has) t.days++;
     t.m = t.m.map((x, i) => x + vals[i]); t.fee += f; t.score += s;
@@ -134,6 +135,7 @@ export function templateWorkbook(cfg: Config) {
     ["2026-12-01", EXAMPLE, L.extra, "박*희", "", rx0?.name ?? "", "", 3, "외래", rx0?.items[0] ?? "", ""],
     ["2026-12-01", EXAMPLE, L.d3, "", "", "", "", 3, "", "", ""],
     ["2026-12-01", EXAMPLE, L.tetrax, "", "", "", "", 1, "", "", ""],
+    ["2026-12-01", EXAMPLE, L.farmer, "", "", "", "", 1, "", "", ""],
     ["2026-12-01", EXAMPLE, L.feedback, "최*영", "칭찬", "", "302호, 친절한 설명", "", "입원", "", ""],
     ["2026-12-01", EXAMPLE, L.incident, "", INCIDENT_KINDS[0], "보고서 O", "보행 중 미끄러질 뻔함", "", "입원", cfg.incidentItems[0] ?? "", ""],
     ["2026-12-01", EXAMPLE, L.saturday, "정*호", "", rx0?.name ?? "", "", "", "", rx0?.items[0] ?? "", ""],
@@ -149,7 +151,7 @@ export function templateWorkbook(cfg: Config) {
     [L.startFlag, "값=오전반휴 / 오후반휴 / 점심시간 활성화"],
     [L.schedule, `구분=시간(08:30), 세부=30분 텀 또는 20분 텀, 내용=환자명, 외래/입원, 선택항목=${MAIN_TX.join(",")} 중 쉼표로`],
     [L.am830, "값=O 또는 X"], [L.missed, `환자명, 외래/입원, 선택항목=사유(${cfg.missedReasons.join("·")}·기타), 기타면 내용에 적기`],
-    [L.extra, `환자명, 구분=BID(하루 두 번일 때만), 세부=치료실(${rooms}), 외래/입원, 선택항목=치료항목 쉼표로(기타면 내용에 적기), 값=외래 일수`], [L.d3, "값=건수"], [L.tetrax, "값=건수"], [L.feedback, "환자명, 구분=칭찬/불만, 외래/입원, 내용=환자이름·병실·간단사유"],
+    [L.extra, `환자명, 구분=BID(하루 두 번일 때만), 세부=치료실(${rooms}), 외래/입원, 선택항목=치료항목 쉼표로(기타면 내용에 적기), 값=외래 일수`], [L.d3, "값=건수"], [L.tetrax, "값=건수"], [L.farmer, "값=건수"], [L.feedback, "환자명, 구분=칭찬/불만, 외래/입원, 내용=환자이름·병실·간단사유"],
     [L.incident, `구분=${INCIDENT_KINDS.join("/")}, 외래/입원, 선택항목=사건 항목(${cfg.incidentItems.join("·")}) 쉼표로(기타는 「기타:내용」), 세부=보고서 O/X, 내용=사유`],
     [L.saturday, `환자명, 세부=치료실(${rooms}), 선택항목=치료항목 쉼표로(기타면 내용에 적기)`],
     [L.lunch, `환자명, 구분=교직원/일반, 세부=치료실(${rooms}), 외래/입원, 선택항목=치료항목 쉼표로(기타면 내용에 적기). 환자 없이 근무한 날은 구분=당일근무 한 줄`],
@@ -233,6 +235,7 @@ export async function parseWorkbook(src: File | XLSX.WorkBook, members: Member[]
       case L.extra: end().extra.push(rx()); break;
       case L.d3: end().d3 = Number(value) || 0; break;
       case L.tetrax: end().tetrax = Number(value) || 0; break;
+      case L.farmer: end().farmer = Number(value) || 0; break;
       case L.feedback: end().feedback.push({ name: s(patient), type: pt(type), kind: s(kind) === NO_KIND ? "" : s(kind) === "불만" ? "불만" : "칭찬", reason: s(text) }); break;
       case L.incident: {
         const picks = list(pick), etc = picks.find(x => /^기타\s*[:：]/.test(x));
@@ -281,7 +284,7 @@ function canon(kind: "start" | "end", data: unknown) {
   const sort = (o: object) => Object.entries(o).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, typeof v === "string" ? v.trim() : v]);
   const rows = (l: object[]) => l.map(({ auto: _, ...x }: { auto?: true }) => sort(x));
   const custom = sort(e.custom).filter(([, v]) => v !== "" && v !== 0 && !(Array.isArray(v) && !v.length));
-  return JSON.stringify([e.am830, Number(e.d3) || 0, Number(e.tetrax) || 0, rows(e.missed), rows(e.extra), rows(e.feedback), rows(e.incidents), rows(e.saturday), rows(e.lunch), lunchOnDuty(e), rows(e.consults), rows(e.activities.filter(x => x.kind || x.reason.trim())), custom]);
+  return JSON.stringify([e.am830, Number(e.d3) || 0, Number(e.tetrax) || 0, Number(e.farmer) || 0, rows(e.missed), rows(e.extra), rows(e.feedback), rows(e.incidents), rows(e.saturday), rows(e.lunch), lunchOnDuty(e), rows(e.consults), rows(e.activities.filter(x => x.kind || x.reason.trim())), custom]);
 }
 
 export type ImportDiff = Pick<ImportResult, "reports" | "attendance"> & { changes: { date: string; name: string; what: string; isNew: boolean }[]; same: number };

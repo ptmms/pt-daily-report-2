@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { type Config, FILL_KEYS, type Member, isDoer, itemLabel, num } from "../domain";
 
 const ROWS: [string, string, string, string][] = [
-  ["가 선생님", "맡음", "5건", "5건 (평균보다 많아 그대로)"],
-  ["나 선생님", "맡음", "3건", "3건"],
-  ["다 선생님", "맡음", "1건", "3건 (평균까지 올림)"],
-  ["라 선생님", "맡지 않음", "—", "3건 (평균을 받음)"],
-  ["마 선생님", "맡음, 휴가", "—", "그날은 계산에서 뺌"],
+  ["가 선생님", "맡음", "6건", "6건 (평균보다 많아 그대로)"],
+  ["나 선생님", "맡음", "4건", "4건 (평균보다 많아 그대로)"],
+  ["다 선생님", "맡음", "2건", "3건 (평균까지 올림)"],
+  ["라 선생님", "맡음", "0건", "0건 (업무자동화는 0점)"],
+  ["마 선생님", "맡지 않음", "—", "3건 (평균을 받음)"],
+  ["바 선생님", "맡음, 휴가", "—", "그날은 계산에서 뺌"],
 ];
 
 /** 업무자동화·점심시간 치료의 점수 기준을 예로 풀어 쓴 설명. 설정과 현황판이 같이 쓴다. */
@@ -16,8 +17,8 @@ export default function FillRule({ config, members }: { config: Config; members?
     <div className="grid gap-3 text-[15px] leading-relaxed [word-break:keep-all]">
       <ol className="grid list-decimal gap-1 pl-5">
         <li><b>그날의 평균</b> = 맡은 사람들이 한 건수의 합 ÷ 그날 일한 맡은 사람 수. 휴가인 사람은 빼고, 보고를 안 낸 사람은 0건으로 넣어요.</li>
-        <li><b>맡은 사람</b>은 마감 보고를 내면 적은 건수대로 받아요. 평균보다 적으면 평균까지 올려 줘요.</li>
-        <li><b>맡은 사람이 마감 보고를 안 내면</b> 0점이에요(업무자동화 3D·TETRAX).</li>
+        <li><b>맡은 사람</b>은 마감 보고를 내면 적은 건수대로 받아요. 한 건이라도 했는데 평균보다 적으면 평균까지 올려 줘요.</li>
+        <li><b>맡은 사람이 적은 건수가 없으면</b> 0점이에요(업무자동화 3D·TETRAX). 마감 보고를 안 낸 날도 같아요.</li>
         <li><b>점심시간 치료</b>는 마감 보고에서 「당일근무」를 고른 사람만 그날 맡은 사람으로 세요. 환자를 적으면 저절로 골라져요. 고르지 않은 사람은 설정에서 맡은 사람이어도 근무하지 않은 날이라, 나누는 수에서 빼고 평균을 줘요.</li>
         <li><b>맡지 않은 사람</b>은 그날의 평균을 받아요. 휴가인 날은 받지 않아요.</li>
         <li>맡은 사람 가운데 <b>아무도 보고하지 않은 날</b>은 평균이 없어서 아무도 점수를 받지 않아요. 주말과 공휴일에도 평균을 내지 않아요.</li>
@@ -25,7 +26,7 @@ export default function FillRule({ config, members }: { config: Config; members?
       </ol>
       <div className="overflow-x-auto rounded-md border border-[#DCE5EA]">
         <table className="w-full min-w-[420px] border-collapse text-[14px]">
-          <caption className="bg-[#F5F8FA] px-3 py-1.5 text-left font-semibold">예: 세 사람이 5건, 3건, 1건을 한 날의 평균은 9 ÷ 3 = 3건</caption>
+          <caption className="bg-[#F5F8FA] px-3 py-1.5 text-left font-semibold">예: 맡은 네 사람이 6건, 4건, 2건, 0건을 한 날의 평균은 12 ÷ 4 = 3건</caption>
           <thead><tr className="border-t border-[#DCE5EA] text-left text-[#5B7180]">{["누가", "구분", "적은 건수", "점수에 들어가는 건수"].map(t => <th key={t} className="px-3 py-1 font-medium">{t}</th>)}</tr></thead>
           <tbody>{ROWS.map(r => <tr key={r[0]} className="border-t border-[#EEF2F4]">{r.map((t, i) => <td key={i} className={`px-3 py-1 ${i === 3 ? "font-semibold" : ""}`}>{t}</td>)}</tr>)}</tbody>
         </table>

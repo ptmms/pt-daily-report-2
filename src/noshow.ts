@@ -1,5 +1,5 @@
 // 부도율관리: 시작 전 보고의 명단과 미실시 환자를 대조한 기록, 주시환자, 문자. 화면과 서버가 같이 쓴다.
-import { OTHER, type Config, type MissedRow, type StartReport, missedOf, nameKey, normalizeStart, periodRange, schedulePatients, tallyEnd } from "./domain";
+import { OTHER, bidMissed, type Config, type MissedRow, type StartReport, missedOf, nameKey, normalizeStart, periodRange, schedulePatients, tallyEnd } from "./domain";
 
 /** 부도 한 건. id 가 있으면 엑셀로 넣은 기록이다. listed 는 그날 그 치료사의 스케줄에 이름이 있었는가. */
 export type NoShow = { id?: number; date: string; name: string; type: string; times: number; part: string; staff: string; reason: string; listed: boolean };
@@ -35,6 +35,7 @@ export function collect(reports: Report[], members: Who[], cfg: Config) {
       const n = (booked[k] ??= [0, 0, 0]);
       names.add(k); n[0]++; if (p.type) n[p.type === "입원" ? 1 : 2]++;
     }
+    if (d.end && d.start) d.end = bidMissed(d.end, d.start, cfg.lunch);
     for (const r of d.end ?? (d.start ? missedOf(d.start, cfg.lunch) : [])) if (r.name.trim())
       list.push({ date: d.date, name: r.name.trim(), type: r.type, times: r.bid ? 2 : 1, part: d.m.part, staff: d.m.name, reason: reasonOf(r), listed: names.has(nameKey(r.name)) });
   }

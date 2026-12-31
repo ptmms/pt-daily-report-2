@@ -3,7 +3,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { useLocation } from "react-router";
 import NumField from "../../components/NumField";
 import { inputCls } from "../../components/fields";
-import { type BoardItem, type Config, isHidden, MAX_BOARD_ITEMS, LEADER_MENUS, type LeaderMenu, type CustomItem, DUE, FILL_KEYS, type FillKey, isDoer, itemLabel, GRANTS, INCIDENT_KINDS, MENU_HELP, MENU_LABEL, VIEW_MENUS, type View, type Views, viewsOf, ITEM_KEYS, ITEM_LABEL, ITEM_NO, OPEN_ROWS, OPEN_ROW_LABEL, openRowsOf, OTHER, rxDaysOf, stayOf, num, type Fee, personColors, type RxGroup, type Member, PARTS, PART_COLOR, type Weights, dateKo, mergeConfig } from "../../domain";
+import { type BoardItem, type Config, isHidden, MAX_BOARD_ITEMS, LEADER_MENUS, type LeaderMenu, type CustomItem, DUE, FILL_KEYS, type FillKey, isDoer, itemLabel, GRANTS, INCIDENT_KINDS, MENU_HELP, MENU_LABEL, VIEW_MENUS, type View, type Views, viewsOf, type ItemKey, ITEM_LABEL, blockItems, blockOrder, itemNos, nameOf, OPEN_ROWS, OPEN_ROW_LABEL, openRowsOf, OTHER, rxDaysOf, stayOf, num, type Fee, personColors, type RxGroup, type Member, PARTS, PART_COLOR, type Weights, dateKo, mergeConfig } from "../../domain";
 import ColorChart from "../../components/ColorChart";
 import FeeExcel from "../../components/FeeExcel";
 import FeeTable from "../../components/FeeTable";
@@ -68,6 +68,7 @@ export default function Settings() {
   const [views, setViews] = useState<Views>({});
   const [grants, setGrants] = useState<Record<string, number[]>>({});
   const [painting, setPainting] = useState(0);
+  const [dragBlock, setDragBlock] = useState(""), [over, setOver] = useState("");
   // 보기 권한 표의 메뉴 이름을 가리키면 나오는 설명. 표가 옆으로 넘쳐도 잘리지 않게 화면 기준으로 띄운다.
   const [tip, setTip] = useState<{ text: string; left: number; top: number } | null>(null);
   const tipFor = (text: string) => {
@@ -202,6 +203,40 @@ export default function Settings() {
   const toggleHidden = (k: string) => patchCfg({ ...cfg, hidden: cfg.hidden.includes(k) ? cfg.hidden.filter(x => x !== k) : [...cfg.hidden, k] });
   const hideBtn = (h: boolean) => `rounded-md border px-3 py-1 text-sm ${h ? "border-[#0E6B78] bg-[#E3F0F2] font-semibold text-[#0B5862]" : "border-[#C9D6DE] bg-white text-[#3B5566] hover:border-[#0E6B78]"}`;
   const numInput = (value: number, onChange: (n: number) => void, label: string, step = 0.1) => <NumField value={value} onChange={onChange} label={label} step={step} />;
+  // --- 일일 업무보고 항목: 순서(blockOrder)와 한 줄씩의 모양 ---
+  const nos = itemNos(cfg), noAt = (label: string) => (/^\d/.test(label) ? parseInt(label) : 0), blocks = blockOrder(cfg);
+  const moveBlock = (key: string, at: number) => { const l = blocks.filter(k => k !== key); l.splice(Math.max(0, at), 0, key); if (l.join() !== blocks.join()) patchCfg({ ...cfg, itemOrder: l }); };
+  const arrowBtn = "grid h-6 w-6 place-items-center rounded border border-[#C9D6DE] bg-white text-[10px] text-[#3B5566] enabled:hover:border-[#0E6B78] enabled:hover:text-[#0B5862] disabled:opacity-35";
+  const baseRow = (k: ItemKey) => {
+            const hidden = cfg.hidden.includes(k);
+            return (
+              <div key={k} className={`flex flex-wrap items-center gap-2 ${hidden ? "opacity-55" : ""}`}>
+                <input aria-label={`${ITEM_LABEL[k]} 이름`} value={cfg.itemLabels[k] ?? ITEM_LABEL[k]}
+                  onChange={e => { const v = e.target.value; const l = { ...cfg.itemLabels }; if (!v.trim() || v === ITEM_LABEL[k]) delete l[k]; else l[k] = v; patchCfg({ ...cfg, itemLabels: l }); }}
+                  className={`${inputCls} w-56 py-1.5`} />
+                {cfg.itemLabels[k] && <span className="text-[13px] text-[#7C93A2]">원래 이름: {ITEM_LABEL[k]}</span>}
+                {partButtons(k, cfg.itemLabels[k] ?? ITEM_LABEL[k])}
+                <button type="button" onClick={() => toggleHidden(k)} className={hideBtn(hidden)}>{hidden ? "모두 다시 보이기" : "모두 감추기"}</button>
+              </div>
+            );
+  };
+  const extraRow = (it: CustomItem) => {
+            const put = (p: Partial<CustomItem>) => patchCfg({ ...cfg, items: cfg.items.map(x => (x.id === it.id ? { ...x, ...p } : x)) });
+            const key = `custom:${it.id}`, hidden = cfg.hidden.includes(key);
+            return (
+              <div key={it.id} className={`flex flex-wrap items-center gap-2 ${hidden ? "opacity-55" : ""}`}>
+                <input aria-label="항목 이름" value={it.label} onChange={e => put({ label: e.target.value })} className={`${inputCls} w-56 py-1.5`} />
+                <select aria-label="입력 방식" value={it.type} onChange={e => put({ type: e.target.value as CustomItem["type"] })} className={`${inputCls} w-36 py-1.5`}>
+                  <option value="ox">O/X</option><option value="number">숫자</option><option value="list">텍스트 목록</option>
+                </select>
+                <span className="text-sm text-[#5B7180]">점수</span>{numInput(it.weight, n => put({ weight: n }), "항목 점수")}
+                {partButtons(key, it.label)}
+                <button type="button" onClick={() => toggleHidden(key)} className={hideBtn(hidden)}>{hidden ? "모두 다시 보이기" : "모두 감추기"}</button>
+                <button type="button" className="rounded-md border border-[#E3C3C0] px-3 py-1 text-sm text-[#A42A22] hover:bg-[#FDECEA]"
+                  onClick={() => confirm(`「${it.label}」 항목을 지울까요? 이 항목에 적힌 지난 내용도 현황판에서 안 보여요.`) && patchCfg({ ...cfg, items: cfg.items.filter(x => x.id !== it.id), hidden: cfg.hidden.filter(h => h !== key), partHidden: Object.fromEntries(Object.entries(cfg.partHidden).map(([p, l]) => [p, l.filter(h => h !== key)])) })}>삭제</button>
+              </div>
+            );
+  };
 
   return (
     <main className="mx-auto grid max-w-5xl grid-cols-[minmax(0,1fr)] gap-2.5 px-4 py-6 pb-28 sm:px-6">
@@ -454,7 +489,7 @@ export default function Settings() {
       <Fold id="lists" title="마감 보고 선택 목록" {...fold}>
         <p className="mt-1 text-sm text-[#5B7180]">팀원이 마감 보고에서 네모 칸으로 고르는 목록이에요. 끌어서 순서를 바꾸고, 두 번 눌러 이름을 고쳐요. 끝에 「기타」 칸은 늘 붙어서 직접 적을 수 있어요.</p>
         <div className="mt-4 grid gap-4">
-          {([["missedReasons", "3. 미실시 사유"], ["consultTopics", "8. 상담내용"], ["incidentItems", "10. 환자사건 사유선택"]] as const).map(([k, l]) => (
+          {([["missedReasons", `${nos.missed}. 미실시 사유`], ["consultTopics", `${nos.consult}. 상담내용`], ["incidentItems", `${nos.incident}. 환자사건 사유선택`]] as const).map(([k, l]) => (
             <ChipList key={k} label={l} items={cfg[k]} onChange={list => patchCfg({ ...cfg, [k]: list })} />
           ))}
         </div>
@@ -543,11 +578,11 @@ export default function Settings() {
         <div className="mt-4 grid gap-x-8 gap-y-2 sm:grid-cols-2">
           {([
             ["noStart", `업무 시작 전 보고 보내지 않음(${DUE.start}에 적용함)`], ["noEnd", `업무 마감 보고 보내지 않음 (${DUE.end}에 적용함)`],
-            ["schedule", "1. 스케줄 입력 칸당"], ["am830O", "2. 08:30 치료 O"], ["am830X", "2. 08:30 치료 X"], ["missed", "3. 미실시 환자 명당"],
-            ["noMissed", "3. 미실시 없음 (마감 보고한 날)"], ["d3", "4. 3D 건당"], ["tetrax", "4. TETRAX 건당"], ["lunch", "5. 점심치료 명당"], ["saturday", "6. 토요외래 명당"],
-            ["extra", "7. 입원환자 추가처방 명당 (BID 2명)"], ["extraOut", "7. 외래환자 추가처방 명당"], ["consult", "8. 상담 건당"], ["experience", "8. 환자경험 설명 명당"], ["praise", "9. 칭찬 건당"], ["complaint", "9. 불만 건당"],
-            ...INCIDENT_KINDS.map(k => [`incident:${k}`, `10. ${k} 건당`]), ["attendance", "12. 근태 점수 배율 (수락한 기타 활동 점수 포함)"],
-          ] as [keyof Weights | `incident:${string}`, string][]).map(([k, l]) => (
+            ["schedule", "1. 스케줄 입력 칸당"], ["am830O", `${nos.am830}. 08:30 치료 O`], ["am830X", `${nos.am830}. 08:30 치료 X`], ["missed", `${nos.missed}. 미실시 환자 명당`],
+            ["noMissed", `${nos.missed}. 미실시 없음 (마감 보고한 날)`], ["d3", `${nos.d3}. 3D 건당`], ["tetrax", `${nos.tetrax}. TETRAX 건당`], ["lunch", `${nos.lunch}. 점심치료 명당`], ["farmer", `${nos.farmer}. ${itemLabel(cfg, "farmer")} 건당`], ["saturday", `${nos.saturday}. 토요외래 명당`],
+            ["extra", `${nos.extra}. 입원환자 추가처방 명당 (BID 2명)`], ["extraOut", `${nos.extra}. 외래환자 추가처방 명당`], ["consult", `${nos.consult}. 상담 건당`], ["experience", `${nos.experience}. 환자경험 설명 명당`], ["praise", `${nos.praise}. 칭찬 건당`], ["complaint", `${nos.complaint}. 불만 건당`],
+            ...INCIDENT_KINDS.map(k => [`incident:${k}`, `${nos.incident}. ${k} 건당`]), ["attendance", `${nos.attendance}. 근태 점수 배율 (수락한 기타 활동 점수 포함)`],
+          ] as [keyof Weights | `incident:${string}`, string][]).sort((a, b) => noAt(a[1]) - noAt(b[1])).map(([k, l]) => (
             <div key={k} className="flex items-center justify-between gap-3 border-b border-[#EEF2F4] py-1.5 text-[15px]">
               <span>{l}
                 {k === "extra" && <>
@@ -596,39 +631,25 @@ export default function Settings() {
 
       <Fold id="items" title="일일 업무보고 항목" {...fold}>
         <p className="mt-1 text-sm text-[#5B7180]">이름을 고치면 보고 화면·현황판·통계에 그 이름으로 나와요. 치료실 이름을 누르면 그 치료실의 마감 보고에서만 감추거나 다시 보이고, 「모두 감추기」는 모든 보고와 현황판·통계에서 빼요. 감춰도 지난 기록은 그대로 남아요. 바꾼 뒤 아래 「설정 저장」을 눌러 주세요.</p>
-        <div className="mt-4 grid gap-1.5">
-          {ITEM_KEYS.filter(k => k !== "schedule" && k !== "attendance").map(k => {
-            const hidden = cfg.hidden.includes(k);
+        <p className="mt-1 text-sm text-[#5B7180] [word-break:keep-all]">▲▼ 를 누르거나 번호를 끌면 순서가 바뀌고, 마감 보고·현황판·통계·분석·엑셀이 모두 이 순서로 나와요. 한 칸에 함께 적는 항목(3D와 TETRAX, 상담과 환자경험, 칭찬과 불만)은 같이 움직여요. 스케줄은 맨 앞, 근태확인은 맨 뒤에 그대로 있어요.</p>
+        <ol aria-label="보고 항목 순서" className="mt-3 grid gap-1.5">
+          {blocks.map((b, at) => {
+            const it = b.startsWith("custom:") ? cfg.items.find(x => `custom:${x.id}` === b) : undefined, name = blockItems(b).map(k => nameOf(cfg, k)).join(", ");
             return (
-              <div key={k} className={`flex flex-wrap items-center gap-2 ${hidden ? "opacity-55" : ""}`}>
-                <span className="w-6 text-right text-sm text-[#7C93A2]">{ITEM_NO[k]}</span>
-                <input aria-label={`${ITEM_LABEL[k]} 이름`} value={cfg.itemLabels[k] ?? ITEM_LABEL[k]}
-                  onChange={e => { const v = e.target.value; const l = { ...cfg.itemLabels }; if (!v.trim() || v === ITEM_LABEL[k]) delete l[k]; else l[k] = v; patchCfg({ ...cfg, itemLabels: l }); }}
-                  className={`${inputCls} w-56 py-1.5`} />
-                {cfg.itemLabels[k] && <span className="text-[13px] text-[#7C93A2]">원래 이름: {ITEM_LABEL[k]}</span>}
-                {partButtons(k, cfg.itemLabels[k] ?? ITEM_LABEL[k])}
-                <button type="button" onClick={() => toggleHidden(k)} className={hideBtn(hidden)}>{hidden ? "모두 다시 보이기" : "모두 감추기"}</button>
-              </div>
+              <li key={b} data-block={b} onDragOver={e => { if (dragBlock) { e.preventDefault(); if (over !== b) setOver(b); } }} onDrop={e => { e.preventDefault(); if (dragBlock) moveBlock(dragBlock, at); setDragBlock(""); setOver(""); }}
+                className={`flex items-start gap-2 rounded-md border px-2 py-1.5 ${dragBlock === b ? "border-[#0E6B78] opacity-50" : over === b && dragBlock ? "border-[#0E6B78] bg-[#E3F3F5]" : "border-[#E6ECF0] bg-white"}`}>
+                <span className="flex shrink-0 items-center gap-1 pt-0.5">
+                  <span draggable onDragStart={e => { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", b); setDragBlock(b); }} onDragEnd={() => { setDragBlock(""); setOver(""); }} title="끌어서 순서 바꾸기"
+                    className="flex cursor-grab select-none items-center gap-1 text-sm tabular-nums text-[#5B7180]"><span aria-hidden className="text-[#9AACB8]">⋮⋮</span><b className="w-5 text-right font-semibold">{at + 2}</b></span>
+                  <button type="button" disabled={!at} onClick={() => moveBlock(b, at - 1)} aria-label={`${name} 위로`} title="위로" className={arrowBtn}>▲</button>
+                  <button type="button" disabled={at === blocks.length - 1} onClick={() => moveBlock(b, at + 1)} aria-label={`${name} 아래로`} title="아래로" className={arrowBtn}>▼</button>
+                </span>
+                <div className="grid min-w-0 flex-1 gap-1.5">{it ? extraRow(it) : (blockItems(b) as ItemKey[]).map(baseRow)}</div>
+              </li>
             );
           })}
-          <p className="mt-3 border-t border-[#EEF2F4] pt-3 text-[15px] font-semibold">추가한 항목</p>
-          {cfg.items.map((it, i) => {
-            const put = (p: Partial<CustomItem>) => patchCfg({ ...cfg, items: cfg.items.map((x, j) => (j === i ? { ...x, ...p } : x)) });
-            const key = `custom:${it.id}`, hidden = cfg.hidden.includes(key);
-            return (
-              <div key={it.id} className={`flex flex-wrap items-center gap-2 ${hidden ? "opacity-55" : ""}`}>
-                <input aria-label="항목 이름" value={it.label} onChange={e => put({ label: e.target.value })} className={`${inputCls} w-56 py-1.5`} />
-                <select aria-label="입력 방식" value={it.type} onChange={e => put({ type: e.target.value as CustomItem["type"] })} className={`${inputCls} w-36 py-1.5`}>
-                  <option value="ox">O/X</option><option value="number">숫자</option><option value="list">텍스트 목록</option>
-                </select>
-                <span className="text-sm text-[#5B7180]">점수</span>{numInput(it.weight, n => put({ weight: n }), "항목 점수")}
-                {partButtons(key, it.label)}
-                <button type="button" onClick={() => toggleHidden(key)} className={hideBtn(hidden)}>{hidden ? "모두 다시 보이기" : "모두 감추기"}</button>
-                <button type="button" className="rounded-md border border-[#E3C3C0] px-3 py-1 text-sm text-[#A42A22] hover:bg-[#FDECEA]"
-                  onClick={() => confirm(`「${it.label}」 항목을 지울까요? 이 항목에 적힌 지난 내용도 현황판에서 안 보여요.`) && patchCfg({ ...cfg, items: cfg.items.filter((_, j) => j !== i), hidden: cfg.hidden.filter(h => h !== key), partHidden: Object.fromEntries(Object.entries(cfg.partHidden).map(([p, l]) => [p, l.filter(h => h !== key)])) })}>삭제</button>
-              </div>
-            );
-          })}
+        </ol>
+        <div className="mt-3 grid gap-1.5">
           {!cfg.items.length && <p className="text-sm text-[#7C93A2]">아직 추가한 항목이 없어요.</p>}
           <button type="button" className={`${btn} mt-1 justify-self-start border-dashed`}
             onClick={() => patchCfg({ ...cfg, items: [...cfg.items, { id: newId(), label: "새 항목", type: "number", weight: 0 }] })}>+ 보고 항목 추가</button>

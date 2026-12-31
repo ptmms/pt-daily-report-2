@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { DUTY_KEYS, DUTY_LABEL, autoDuties, dutyId, type EndReport, type Member, PARTS, PART_COLOR, addDays, dateKo, normalizeEnd, normalizeStart, schedulePatients, timeKo } from "../domain";
+import { DUTY_KEYS, DUTY_LABEL, autoDuties, dutyId, type EndReport, type Member, PARTS, PART_COLOR, addDays, dateKo, itemLabel, normalizeEnd, normalizeStart, schedulePatients, timeKo } from "../domain";
 import { type ReportRow, dayIndex, useRange } from "../lib/adminData";
 import { api } from "../lib/api";
 import { useSession } from "../lib/session";
@@ -54,8 +54,9 @@ export default function MemberRecords({ member, first, dates, editor, onSaved, o
   const about = (kind: Kind, row?: ReportRow) => {
     if (!row || !data) return "";
     if (kind === "start") return `환자 ${schedulePatients(normalizeStart(row.data), data.config.lunch).length}명`;
-    const e = normalizeEnd(row.data as EndReport), n = ([["미실시", e.missed], ["추가처방", e.extra], ["토요외래", e.saturday], ["점심", e.lunch], ["상담", e.consults], ["칭찬·불만", e.feedback.filter(f => f.kind)], ["환자사건", e.incidents.filter(i => i.kind)], ["기타 활동", e.activities]] as [string, unknown[]][]).filter(([, l]) => l.length);
-    return n.map(([k, l]) => `${k} ${l.length}`).join(" · ") || "적은 목록 없음";
+    const e = normalizeEnd(row.data as EndReport), n = ([["미실시", e.missed], ["추가처방", e.extra], ["토요외래", e.saturday], ["점심", e.lunch], ["상담", e.consults], ["칭찬·불만", e.feedback.filter(f => f.kind)], ["환자사건", e.incidents.filter(i => i.kind)], ["기타 활동", e.activities]] as [string, unknown[]][]).filter(([, l]) => l.length).map(([k, l]) => [k, l.length] as [string, number]);
+    if (Number(e.farmer)) n.push([itemLabel(data.config, "farmer"), Number(e.farmer)]);
+    return n.map(([k, l]) => `${k} ${l}`).join(" · ") || "적은 목록 없음";
   };
   return (
     <dialog ref={ref} onClose={e => { if (e.target === e.currentTarget) onClose(); }} aria-labelledby="records-title" className="m-auto max-h-[92dvh] w-[min(1240px,calc(100vw-2rem))] overflow-y-auto rounded-xl p-0 text-[#10263A] shadow-2xl backdrop:bg-[#10263A]/45">

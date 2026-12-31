@@ -17,8 +17,8 @@ const checkCols = { gridTemplateColumns: `repeat(${PATIENT_TYPES.length}, minmax
 const Bar = ({ hide }: { hide?: boolean }) => <span className={`h-4 self-center justify-self-center border-l ${hide ? "border-transparent" : "border-[#DCE5EA]"}`} />;
 
 /** 머리글과 칸에 커서를 대면 나오는 설명 */
-const HELP = { pin: "한 번 누르면 해당요일마다, 한 번 더 누르면 매일 스케줄을 반복합니다. 또 누르면 해제됩니다", equip: "전체스케줄에 자동 반영됩니다", missed: "업무마감보고에 자동 반영됩니다" };
-/** 어느 요일에(days) 또는 매일(daily) 고정했는가 */
+const HELP = { pin: "한 번 누르면 해당요일마다 스케줄을 반복합니다. 한 번 더 누르면 해제됩니다", equip: "전체스케줄에 자동 반영됩니다", missed: "업무마감보고에 자동 반영됩니다" };
+/** 어느 요일에(days) 고정했는가. daily 는 예전에 골라 둔 매일반복으로, 새로 고를 수는 없고 풀 수만 있다 */
 export type PinState = { days: number[]; daily: boolean };
 /** 고정: 고른 요일마다나 매일 저절로 들어갈 환자. dow 는 보고 있는 날의 요일. removed 는 환자의 줄을 지웠을 때 부른다(고정도 함께 끝난다). */
 type Pin = { locked: boolean; dow: number; of: (t: string, name: string) => PinState; set: (t: string, p: Patient, to: PinState) => void; rename: (t: string, was: string, name: string) => void; removed: (t: string, name: string) => void };
@@ -41,7 +41,7 @@ export function movePatient(slots: Record<string, Patient[]>, from: Spot, to: Sp
 
 /** 시간별 환자 스케줄. 오전은 왼쪽, 오후는 오른쪽. Enter 로 다음 환자 칸, 화살표로 상하좌우 이동. */
 export default function ScheduleEditor({ value, onChange, config, onLoadPrevious, busy, pmFooter, halfLocked, withMissed, equipment, gearUsers, askSame, pin }: {
-  /** 이름 바로 오른쪽에 「고정」 단추를 둔다(일일 보고에서만). 화살표로 가서 스페이스바로 주간반복 → 매일반복 → 해제로 바꾼다 */
+  /** 이름 바로 오른쪽에 「고정」 단추를 둔다(일일 보고에서만). 화살표로 가서 스페이스바로 반복 → 해제로 바꾼다 */
   pin?: Pin;
   /** CCR 과 미실시 사이에 장비 칸을 둔다(일일 보고에서만). 보고하는 사람이 쓸 수 있는 장비들 */
   equipment?: Equip[];
@@ -89,7 +89,7 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
     onChange(next);
     if (type) askName(next, t, i);
   };
-  // --- 고정: 누를 때마다 주간반복 → 매일반복 → 해제. 주간반복이면 옆에 요일 메뉴가 열린다 ---
+  // --- 고정: 누를 때마다 반복 → 해제. 반복이면 옆에 요일 메뉴가 열린다 ---
   const [days, setDays] = useState<{ t: string; i: number; left: number; top: number } | null>(null);
   const daysBox = useRef<HTMLDivElement>(null), daysFrom = useRef<HTMLElement | null>(null);
   useEffect(() => {
@@ -109,7 +109,7 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
   const pressPin = (t: string, i: number, cell: HTMLElement) => {
     const p = listOf(t)[i], now = pin!.of(t, p.name), open = days?.t === t && days.i === i;
     if (now.daily) { pin!.set(t, p, { days: [], daily: false }); setDays(null); return; }
-    if (now.days.length && (open || now.days.includes(pin!.dow))) { pin!.set(t, p, { days: [], daily: true }); setDays(null); return; }
+    if (now.days.length && (open || now.days.includes(pin!.dow))) { pin!.set(t, p, { days: [], daily: false }); setDays(null); return; }
     const type = isCpt(p.name) ? p.type : "외래";
     if (type !== p.type) pickType(t, i, type);
     pin!.set(t, { ...p, type }, { days: [...now.days, pin!.dow], daily: false });
@@ -276,7 +276,7 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
                 return (
                   <span className="flex w-[52px] shrink-0 items-center self-stretch">
                     <button type="button" data-nav aria-pressed={now.daily || here} disabled={off} onClick={e => pressPin(s.time, i, e.currentTarget.parentElement!)} title={text ? `${text}\n${HELP.pin}` : HELP.pin} aria-label={`${s.time} ${p.name || "환자"} 고정${text && ` (${text})`}`}
-                      className={`h-[22px] min-w-0 flex-1 border focus-visible:outline-[#0E6B78] text-[11.5px] font-semibold tracking-[-0.03em] ${week ? "rounded-l border-r-0" : "rounded"} ${now.daily ? "border-[#0E6B78] bg-[#0E6B78] text-white" : here ? "border-[#5B4BA8] bg-[#5B4BA8] text-white" : week ? "border-[#8F82CB] bg-[#EDE9FA] text-[#4B3A8C]" : "border-[#E6E1F4] bg-transparent text-[#B9B2D3]"}`}>{now.daily ? "매일" : week ? "주간" : "고정"}</button>
+                      className={`h-[22px] min-w-0 flex-1 border focus-visible:outline-[#0E6B78] text-[11.5px] font-semibold tracking-[-0.03em] ${week ? "rounded-l border-r-0" : "rounded"} ${now.daily ? "border-[#0E6B78] bg-[#0E6B78] text-white" : here ? "border-[#5B4BA8] bg-[#5B4BA8] text-white" : week ? "border-[#8F82CB] bg-[#EDE9FA] text-[#4B3A8C]" : "border-[#E6E1F4] bg-transparent text-[#B9B2D3]"}`}>{now.daily ? "매일" : week ? "반복" : "고정"}</button>
                     {week && <button type="button" tabIndex={-1} disabled={off} aria-haspopup="true" aria-expanded={days?.t === s.time && days.i === i} title={`${text}\n눌러서 요일 고르기`} aria-label={`${s.time} ${p.name} 반복할 요일 고르기`}
                       onClick={e => { if (days?.t === s.time && days.i === i) setDays(null); else openDays(s.time, i, e.currentTarget.parentElement!); }}
                       className="grid h-[22px] w-[19px] shrink-0 place-items-center rounded-r border border-[#5B4BA8] bg-white text-[11px] leading-none text-[#5B4BA8] enabled:hover:bg-[#EDE9FA] disabled:opacity-60">▸</button>}

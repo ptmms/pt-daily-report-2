@@ -1,7 +1,7 @@
-import { type ReactNode, useId, useRef, useState } from "react";
+import { Fragment, type ReactNode, useId, useMemo, useRef, useState } from "react";
 import {
   type OpenRow, type Config, type ActivityRow, type EndReport, type MissedRow, INCIDENT_KINDS, OTHER, PART_RX, PATIENT_TYPES, type PatientType, type Prefs, type RxGroup, type RxPrefs, SEVERE_INCIDENTS,
-  blankRx, choiceText, cleanDays, cptType, headRows, heads, isHidden, isSaturday, itemLabel, lunchGroup, lunchOnDuty, nameKey, onceOut, rxHeads,
+  type CustomItem, type StartReport, bidMissed, blankRx, blockOrder, itemNos, choiceText, cleanDays, cptType, headRows, heads, isHidden, isSaturday, itemLabel, lunchGroup, lunchOnDuty, nameKey, onceOut, rxHeads,
 } from "../domain";
 import { Boxes, Line, ListEditor, OxPick, PickRow, Rows, Section, Sep, Stepper, Toggle, boxCls, inputCls } from "./fields";
 
@@ -95,7 +95,7 @@ const Split = () => <span aria-hidden className="h-5 border-l-[1.5px] border-[#C
 /** 구분을 모두 푼 줄의 안내 */
 const NoKind = () => <span className="text-[13px] text-[#98463A]">구분을 풀어서 건수에 들어가지 않아요</span>;
 
-export default function EndReportForm({ value: v, onChange, config, only, date, part, lunchHost, open = ["missed", "activity"], prefs, onPrefs, onMissedName, missedFrom }: {
+export default function EndReportForm({ value: v, onChange, config, only, date, part, lunchHost, open = ["missed", "activity"], prefs, onPrefs, onMissedName, missedFrom, start }: {
   value: EndReport; onChange: (v: EndReport) => void; config: Config; only?: string; date?: string; part?: string; /** 설정에서 점심시간 치료를 맡은 사람으로 고른 사람인가 */ lunchHost?: boolean;
   /** 비어 있어도 빈 줄 하나를 열어 둘 항목(설정에서 치료사마다 정한다) */
   open?: readonly OpenRow[];
@@ -105,10 +105,13 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
   onMissedName?: () => void;
   /** 다른 사람이 먼저 적은 사유로 채운 환자(nameKey) → 어디서 가져왔는지 */
   missedFrom?: Record<string, string>;
+  /** 그날의 시작 전 보고. 하루 두 번 치료하는 입원환자의 미실시를 두 명으로 세는 데 쓴다 */
+  start?: StartReport | null;
 }) {
   const set = <K extends keyof EndReport>(k: K, val: EndReport[K]) => onChange({ ...v, [k]: val });
   // 제목 옆의 수는 현황판과 같은 방법으로 센다(외래환자는 항목마다 하루 한 번).
-  const t = onceOut(v);
+  const twice = useMemo(() => bidMissed(v.missed, start, config.lunch), [v.missed, start, config.lunch]);
+  const t = onceOut(twice === v.missed ? v : { ...v, missed: twice });
   const severe = v.incidents.filter(i => SEVERE_INCIDENTS.includes(i.kind)).length;
   // 한 항목만 그릴 때는 감춘 항목이라도 보여 준다(지난 보고 고치기).
   const show = (...keys: string[]) => (only ? keys.includes(only) : keys.some(k => !isHidden(config, k)));
@@ -185,16 +188,16 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
     <NameInput label={`${L(key)} 환자명`} value={name} onClear={clear} onChange={p => put(p.type && key === "extra" ? { ...p, days: 0 } : p)} />
   );
 
-  return (
-    <div>
-      {show("am830") && (
-        <Section id="end-am830" no="2" title={L("am830")}>
+  const nos = itemNos(config), no = (k: string) => nos[k];
+  // 항목마다의 칸. 놓이는 차례는 설정의 「일일 업무보고 항목」에서 정한다(blockOrder).
+  const sections: Record<string, () => ReactNode> = {
+    am830: () => show("am830") && (
+        <Section id="end-am830" no={no("am830")} title={L("am830")}>
           <OxPick label="08:30 환자 치료 여부" value={v.am830} onChange={x => set("am830", x)} />
         </Section>
-      )}
-
-      {show("missed") && (
-        <Section id="end-missed" no="3" title={L("missed")} count={`총 ${heads(t.missed)}명`}>
+      ),
+    missed: () => show("missed") && (
+        <Section id="end-missed" no={no("missed")} title={L("missed")} count={`총 ${heads(t.missed)}명`}>
           {!only && !v.missed.length && !open.includes("missed") && <p className="mb-1.5 text-[14px] text-[#A9446B]">업무시작전 보고에서 체크하시면 편하게 입력 가능합니다</p>}
           <Rows rows={v.missed} minOne={open.includes("missed")} onChange={r => set("missed", r)} blank={(): MissedRow => ({ name: "", type: "", bid: false, reason: "", etc: "" })} addLabel="미실시 환자 추가" note={only ? undefined : `${BD} 사유를 정확하게 기입해 주세요`}
             render={(r, put) => (<>
@@ -205,25 +208,24 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
                 {!only && !r.name.trim() && <span className="text-[14px] text-[#A9446B]">업무시작전 보고에서 체크하시면 편하게 입력 가능합니다</span>}
               </Line>
               {r.reason && missedFrom?.[nameKey(r.name)] && <p role="status" className="text-[13px] text-[#0B6B4F]">{missedFrom[nameKey(r.name)]}</p>}
+              {!r.bid && r.name.trim() && twice[v.missed.indexOf(r)]?.bid && <p className="text-[13px] text-[#0B5C7A]">하루에 두 번 치료하는 입원환자라 2명으로 세요</p>}
               <PickRow label="사유선택" color="blue">
                 <Boxes label="미실시 사유" options={[...config.missedReasons, OTHER]} value={r.reason} onChange={x => put({ reason: x[0] ?? "" })}
                   etc={r.etc} onEtc={etc => put({ etc })} compact />
               </PickRow>
             </>)} />
         </Section>
-      )}
-
-      {show("d3", "tetrax") && (
-        <Section no="4" title="업무자동화">
+      ),
+    auto: () => show("d3", "tetrax") && (
+        <Section no={no("d3")} title="업무자동화">
           <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
             {show("d3") && <span className="inline-flex items-center gap-2 text-[15px] font-medium">3D <Stepper label="3D 건수" value={Number(v.d3) || 0} onChange={x => set("d3", x)} /></span>}
             {show("tetrax") && <span className="inline-flex items-center gap-2 text-[15px] font-medium">TETRAX <Stepper label="TETRAX 건수" value={Number(v.tetrax) || 0} onChange={x => set("tetrax", x)} /></span>}
           </div>
         </Section>
-      )}
-
-      {show("lunch") && (
-        <Section id="end-lunch" no="5" title={L("lunch")} count={`총 ${headRows(t.lunch).length}명`} after={dutyBtn}>
+      ),
+    lunch: () => show("lunch") && (
+        <Section id="end-lunch" no={no("lunch")} title={L("lunch")} count={`총 ${headRows(t.lunch).length}명`} after={dutyBtn}>
           {lunchHost && !onDuty && <p className="mb-1.5 text-[14px] text-[#8A5A00] [word-break:keep-all]">점심시간 치료를 맡은 사람이에요. 오늘 근무했으면 환자가 없어도 「당일근무」를 눌러 주세요. 누르지 않으면 근무하지 않은 날로 보고 그날의 평균을 받아요.</p>}
           <Rows rows={v.lunch} onChange={r => set("lunch", r)} minOne={open.includes("lunch")} blank={() => ({ name: "", staff: false, type: "" as PatientType, group: partGroup, items: [], etc: "" })} addLabel="점심 치료 환자 추가"
             render={(r, put) => rxLines("lunch", { ...r, group: lunchGroup(r, config) }, put, <>
@@ -234,22 +236,24 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
               <Boxes label="점심 치료 환자 외래/입원" tone="pink" options={PATIENT_TYPES} value={r.type} onChange={x => put({ type: (x[0] ?? "") as PatientType })} compact />
             </>)} />
         </Section>
-      )}
-
-      {show("saturday") && (
-        <Section id="end-saturday" no="6" title={L("saturday")} count={`총 ${rxHeads(t.saturday, config)}명`}>
+      ),
+    farmer: () => show("farmer") && (
+        <Section id="end-farmer" no={no("farmer")} title={L("farmer")} count={`총 ${Number(v.farmer) || 0}건`}>
+          <span className="inline-flex items-center gap-2 text-[15px] font-medium">건수 <Stepper label="여성 농업인 건수" value={Number(v.farmer) || 0} onChange={x => set("farmer", x)} /></span>
+        </Section>
+      ),
+    saturday: () => show("saturday") && (
+        <Section id="end-saturday" no={no("saturday")} title={L("saturday")} count={`총 ${rxHeads(t.saturday, config)}명`}>
           <Rows rows={v.saturday} onChange={r => set("saturday", r)} blank={() => blankRx(partGroup)} minOne={open.includes("saturday") && !!date && isSaturday(date)} addLabel="토요외래 환자 추가"
             render={(r, put) => rxLines("saturday", r, put, nameInput("saturday", r.name, p => put({ name: p.name }), () => put(blankRx(r.group))))} />
         </Section>
-      )}
-
-      {show("extra") && <Section id="end-extra" no="7" title={L("extra")} count={`총 ${rxHeads(t.extra, config)}명`}>
+      ),
+    extra: () => show("extra") && <Section id="end-extra" no={no("extra")} title={L("extra")} count={`총 ${rxHeads(t.extra, config)}명`}>
         <Rows rows={v.extra} minOne={open.includes("extra")} onChange={r => set("extra", r)} blank={() => blankRx(partGroup)} addLabel="추가처방 환자 추가"
           render={(r, put) => rxLines("extra", r, put, <>{nameInput("extra", r.name, put, () => put(blankRx(r.group)))}{extraType(r, put)}</>)} />
-      </Section>}
-
-      {show("consult", "experience") && (
-        <Section id="end-consult" no="8" title={L("consult")} count={`총 ${v.consults.filter(c => c.name.trim()).length}건${isHidden(config, "experience") ? "" : ` · 환자경험 ${v.consults.filter(c => c.name.trim() && c.always).length}`}`}>
+      </Section>,
+    consult: () => show("consult", "experience") && (
+        <Section id="end-consult" no={no("consult")} title={L("consult")} count={`총 ${v.consults.filter(c => c.name.trim()).length}건${isHidden(config, "experience") ? "" : ` · 환자경험 ${v.consults.filter(c => c.name.trim() && c.always).length}`}`}>
           <Rows rows={v.consults} minOne={open.includes("consult")} onChange={r => set("consults", r)} blank={() => ({ name: "", type: "" as PatientType, topics: [], etc: "", always: false })} addLabel="상담 추가" note={only ? undefined : `${BD} 상담내용은 정확하게 기입해 주세요`}
             render={(r, put) => (<>
               <Line>
@@ -268,10 +272,9 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
               </PickRow>
             </>)} />
         </Section>
-      )}
-
-      {show("praise", "complaint") && (
-        <Section id="end-feedback" no="9" title={fbKinds.map(k => L(k === "칭찬" ? "praise" : "complaint")).join(" / ")} count={`칭찬 ${v.feedback.filter(f => f.kind === "칭찬").length} · 불만 ${v.feedback.filter(f => f.kind === "불만").length}`}>
+      ),
+    feedback: () => show("praise", "complaint") && (
+        <Section id="end-feedback" no={no("praise")} title={fbKinds.map(k => L(k === "칭찬" ? "praise" : "complaint")).join(" / ")} count={`칭찬 ${v.feedback.filter(f => f.kind === "칭찬").length} · 불만 ${v.feedback.filter(f => f.kind === "불만").length}`}>
           <Rows rows={v.feedback} minOne={open.includes("feedback")} onChange={r => set("feedback", r)} blank={() => ({ name: "", type: "" as PatientType, kind: fbKinds[0], reason: "" })} addLabel="칭찬/불만 추가"
             render={(r, put) => (
               <Line>
@@ -284,10 +287,9 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
               </Line>
             )} />
         </Section>
-      )}
-
-      {show("incident") && (
-        <Section id="end-incident" no="10" title={L("incident")} count={`총 ${v.incidents.filter(i => i.kind).length}건${severe ? ` · 위해 이상 ${severe}` : ""}`} tone={severe ? "alert" : undefined}>
+      ),
+    incident: () => show("incident") && (
+        <Section id="end-incident" no={no("incident")} title={L("incident")} count={`총 ${v.incidents.filter(i => i.kind).length}건${severe ? ` · 위해 이상 ${severe}` : ""}`} tone={severe ? "alert" : undefined}>
           <Rows rows={v.incidents} minOne={open.includes("incident")} onChange={r => set("incidents", r)} blank={() => ({ kind: INCIDENT_KINDS[0] as string, type: "" as PatientType, reported: false, items: [], etc: "", reason: "" })} addLabel="환자사건 추가" note={only ? undefined : `${BD} 사유를 정확하게 기입해 주세요`}
             render={(r, put) => (
               <div className="flex flex-wrap gap-x-3 gap-y-1 lg:flex-nowrap">
@@ -311,10 +313,9 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
               </div>
             )} />
         </Section>
-      )}
-
-      {show("activity") && (
-        <Section id="end-activity" no="11" title={L("activity")} count={`긍정 ${v.activities.filter(x => x.kind === "긍정").length} · 부정 ${v.activities.filter(x => x.kind === "부정").length}`}>
+      ),
+    activity: () => show("activity") && (
+        <Section id="end-activity" no={no("activity")} title={L("activity")} count={`긍정 ${v.activities.filter(x => x.kind === "긍정").length} · 부정 ${v.activities.filter(x => x.kind === "부정").length}`}>
           <Rows rows={v.activities} minOne={open.includes("activity")} onChange={r => set("activities", r)} blank={(): ActivityRow => ({ kind: "", reason: "" })} addLabel="기타 활동 추가"
             render={(r, put) => (
               <Line>
@@ -323,13 +324,14 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
               </Line>
             )} />
         </Section>
-      )}
-
-      {config.items.filter(it => show(`custom:${it.id}`)).map(it => {
+      ),
+  };
+  /** 설정에서 추가한 항목 */
+  const extraItem = (it: CustomItem) => {
         const cur = v.custom[it.id];
         const put = (x: string | number | string[]) => set("custom", { ...v.custom, [it.id]: x });
         return (
-          <Section key={it.id} title={it.label}>
+          <Section no={no(`custom:${it.id}`)} title={it.label}>
             {it.type === "ox" && <Toggle label={it.label} value={(cur as "O" | "X" | "") ?? ""} options={["O", "X"] as const} onChange={put} />}
             {it.type === "number" && <Stepper label={it.label} value={Number(cur) || 0} onChange={put} />}
             {it.type === "list" && (
@@ -338,7 +340,11 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
             )}
           </Section>
         );
-      })}
+  };
+
+  return (
+    <div>
+      {blockOrder(config).map(k => { const it = k.startsWith("custom:") ? config.items.find(x => `custom:${x.id}` === k) : undefined; return <Fragment key={k}>{it ? show(k) && extraItem(it) : sections[k]?.()}</Fragment>; })}
     </div>
   );
 }

@@ -1,5 +1,5 @@
 // 내 이력 엑셀(.xlsx). 내려받기만 있다.
-import { type Config, type EndReport, HALF_LABEL, ITEM_KEYS, type StartReport, boardKey, itemLabel, timeKo } from "../domain";
+import { type Config, type EndReport, HALF_LABEL, nameOf, orderedKeys, type StartReport, boardKey, timeKo } from "../domain";
 import { type Cell, DETAIL_HEAD, DETAIL_WIDTHS, addSheet, detailRows, download, newBook } from "./excel";
 import { dayName } from "./excelPlan";
 import type { HistoryDay } from "./history";
@@ -7,7 +7,7 @@ import type { Sheet } from "./xl/book";
 
 /** screen: 화면을 옮긴 시트. 뒤에 모든 항목의 표와 보고 내용을 한 줄씩 잇는다. */
 export function historySheets(days: HistoryDay[], name: string, today: string, cfg: Config, screen?: Sheet[]): Sheet[] {
-  const wb = screen ? [...screen] : newBook(), keys: [string, string][] = [...ITEM_KEYS.map((k): [string, string] => [k, itemLabel(cfg, k)]), ...cfg.items.map((i): [string, string] => [`custom:${i.id}`, i.label]), ...cfg.boardItems.map((i): [string, string] => [boardKey(i.id), i.label])];
+  const wb = screen ? [...screen] : newBook(), keys: [string, string][] = [...orderedKeys(cfg).map((k): [string, string] => [k, nameOf(cfg, k)]), ...cfg.boardItems.map((i): [string, string] => [boardKey(i.id), i.label])];
   const cell = (d: HistoryDay, k: "start" | "end") => {
     const r = k === "start" ? d.s : d.e, part = k === "start" ? "am" : "pm", rest = d.day.leave ? "휴가" : d.half === part || (k === "start" ? d.day.start?.halfAm : d.day.start?.halfPm) ? HALF_LABEL[part] : "";
     return [rest, r ? `${timeKo(r.updated_at)}${!d.day.leave && d.day.expected?.[k] && d.day.late?.[k] ? " 늦음" : ""}` : !rest && d.date <= today && d.day.expected?.[k] ? "안 냄" : ""].filter(Boolean).join(" ");

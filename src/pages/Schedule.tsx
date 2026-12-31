@@ -77,7 +77,9 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
   const [kind, setKind] = useState<(typeof KINDS)[number][0]>("");
   /** 위의 인원 칸에서 고른 치료. 비었으면 모두 */
   const [tx, setTx] = useState("");
-  const seen = (p: Patient) => (!kind || p.type === kind) && (!tx || p.tx.includes(tx));
+  /** 「환자찾기」에 적은 이름. null 이면 찾기를 닫은 것이다. 찾는 동안에는 구분·치료·치료실과 상관없이 이름이 맞는 환자만 보인다. */
+  const [find, setFind] = useState<string | null>(null), finding = nameKey(find ?? "").toLowerCase();
+  const seen = (p: Patient) => finding ? nameKey(p.name).toLowerCase().includes(finding) : (!kind || p.type === kind) && (!tx || p.tx.includes(tx));
   /** 빈 칸에 새로 넣는 환자: 보고 있는 구분과 치료를 미리 고른다. */
   const fresh = (): Patient => ({ ...blankPatient(), type: kind, tx: tx ? [tx] : [] });
   const [edit, setEdit] = useState<Edit | null>(null);
@@ -150,7 +152,7 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
     return out;
   }, [loads, cols]);
   const canLoad = all && date >= today && !fixed;
-  const shown = part ? cols.filter(c => c.m.part === part) : cols;
+  const shown = part && !finding ? cols.filter(c => c.m.part === part) : cols;
   
   /** 환자를 넣을 수 없는 시간인가(시간표에 없거나 닫은 점심). 휴가와 반차로 쉬는 시간에는 넣을 수 있다. */
   const closed = (c: Col, time: string) => {
@@ -245,7 +247,7 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
     }
     setBusy(true); setMsg({});
     try {
-      await api("/api/schedule", { method: "PUT", json: { date, changes: [...next].map(([memberId, d]) => ({ memberId, data: d, ...(c => ((how.gear ? !c.report && date >= today : toDraft(c)) ? { draft: true, base: c.draft?.at ?? "" } : { base: c.report?.updated_at ?? "" }))(now.everyone.find(c => c.m.id === memberId)!) })) } });
+      await api("/api/schedule", { method: "PUT", json: { date, label: ok, changes: [...next].map(([memberId, d]) => ({ memberId, data: d, ...(c => ((how.gear ? !c.report && date >= today : toDraft(c)) ? { draft: true, base: c.draft?.at ?? "" } : { base: c.report?.updated_at ?? "" }))(now.everyone.find(c => c.m.id === memberId)!) })) } });
       last.current = from && to && (from.member !== to.member || from.time !== to.time) ? { from, to, name: patient.name } : null;
       setEdit(null); setMsg({ ok });
       await load();
@@ -268,18 +270,22 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
     const list: LoadedItem[] = [...x.row.list], c = to && latest.current.everyone.find(y => y.m.id === to.member);
     if (to && c) {
       const same = !!from && from.member === to.member && from.time === to.time, { inOff: _, ...p } = placed(c.start, to.time, patient, config.lunch), item = { member: to.member, time: same ? x.time : to.time, p };
+      // 같은 시간에 같은 이름이 있으면 한 명으로 합쳐져 사라진 것처럼 보인다.
+      if (!same && (inSlotRef.current(c, to.time)).some(q => nameKey(q.name) === nameKey(patient.name))) { setEdit(null); setMsg({ error: `${c.m.name}님의 ${to.time}에 ${patient.name}님이 이미 있어요. 다른 시간에 놓아 주세요` }); return; }
       if (!from && list.length >= LOADED_MAX) { setMsg({ error: `불러온 스케줄에는 ${LOADED_MAX}명까지 넣을 수 있어요` }); return; }
       if (same) list[x.k] = item; else { if (from) list.splice(x.k, 1); list.push(item); }
     } else list.splice(x.k, 1);
     setBusy(true); setMsg({});
     try {
-      await api("/api/schedule/loaded", { method: "PUT", json: { date, owner: x.row.member_id, base: x.row.updated_at, list } });
+      await api("/api/schedule/loaded", { method: "PUT", json: { date, label: ok, owner: x.row.member_id, base: x.row.updated_at, list } });
       setEdit(null); setMsg({ ok }); await load();
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) { await load().catch(() => {}); if (!how.again) { await tick(); return await putLoad(from, to, patient, ok, { ...how, was: { ...patient, name }, again: true }); } setEdit(null); }
       setMsg({ error: (e as Error).message });
     } finally { setBusy(false); }
   }
+  /** 그 칸에 지금 보이는 환자들 */
+  const inSlotRef = useRef<(c: Col, time: string) => Patient[]>(() => []);
   /** 스케줄을 불러올 사람들 */
   const [names, setNames] = useState<number[]>([]);
   /** 불러오지 못한 사람과 까닭. 닫거나 날짜를 바꾸거나 다시 불러올 때까지 보인다. */
@@ -292,16 +298,36 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
     if (again.length && !await ask(`${again.join(", ")}님은 이미 불러온 스케줄이 있어요.\n다시 불러오면 옮기고 지운 것이 처음으로 돌아가요.`, "불러오기")) return;
     setBusy(true); setMsg({}); setSkipped([]);
     try {
-      const r = await api<{ done: { name: string; n: number; from: string }[]; skipped: { name: string; why: string }[] }>("/api/schedule/loaded", { method: "POST", json: { date, ids } });
+      const r = await api<{ done: { name: string; n: number; from: string }[]; skipped: { name: string; why: string }[] }>("/api/schedule/loaded", { method: "POST", json: { date, ids, label: "스케줄 불러오기" } });
       setMsg(r.done.length ? { ok: `${r.done.map(x => `${x.name}님 ${x.n}명`).join(", ")}을 불러왔어요${tx || kind ? `. 지금은 ${[kind, tx].filter(Boolean).join(" ")} 환자만 보여요` : ""}` } : {});
       setSkipped(r.skipped); setNames([]); await load();
     } catch (e) { setMsg({ error: (e as Error).message }); } finally { setBusy(false); }
   }
+  /** 내가 이 화면에서 마지막에 한 일을 되돌리거나(redo 가 아니면) 되돌린 것을 다시 한다. */
+  async function stepBack(redo: boolean) {
+    if (busy) return;
+    setBusy(true); setMsg({}); setEdit(null);
+    try { const r = await api<{ label: string }>("/api/schedule/undo", { method: "POST", json: { date, redo } }); last.current = null; setMsg({ ok: `${redo ? "다시 했어요" : "되돌렸어요"}: ${r.label}` }); await load(); }
+    catch (e) { setMsg({ error: (e as Error).message }); await load().catch(() => {}); } finally { setBusy(false); }
+  }
+  const undoName = data?.date === date ? data.d.undo : "", redoName = data?.date === date ? data.d.redo : "";
+  const stepRef = useRef<(redo: boolean) => boolean>(() => false);
+  stepRef.current = redo => { if (busy || edit || document.querySelector("[role=dialog]") || !(redo ? redoName : undoName)) return false; void stepBack(redo); return true; };
+  // Ctrl+Z 는 실행취소, Ctrl+Y 와 Ctrl+Shift+Z 는 다시 실행. 글을 적는 칸에서는 그 칸의 것이 된다.
+  useEffect(() => {
+    const keys = (e: KeyboardEvent) => {
+      const k = e.code === "KeyZ" ? (e.shiftKey ? "redo" : "undo") : e.code === "KeyY" ? "redo" : "";
+      if (!k || !(e.ctrlKey || e.metaKey) || e.altKey || (e.target as HTMLElement | null)?.closest?.("input, textarea, select, [contenteditable=true]")) return;
+      if (stepRef.current(k === "redo")) e.preventDefault();
+    };
+    window.addEventListener("keydown", keys);
+    return () => window.removeEventListener("keydown", keys);
+  }, []);
   async function clearPast() {
     const l = shown.filter(c => names.includes(c.m.id) && c.loaded);
     if (!l.length || !await ask(`${l.map(c => c.m.name).join(", ")}님의 불러온 스케줄을 이날부터 지울까요?\n본인이 낸 보고는 지워지지 않아요.`)) return;
     setBusy(true); setMsg({});
-    try { await api("/api/schedule/loaded/clear", { method: "POST", json: { date, ids: l.map(c => c.m.id) } }); setMsg({ ok: "불러온 스케줄을 지웠어요" }); setNames([]); await load(); }
+    try { await api("/api/schedule/loaded/clear", { method: "POST", json: { date, ids: l.map(c => c.m.id), label: "불러온 스케줄 지우기" } }); setMsg({ ok: "불러온 스케줄을 지웠어요" }); setNames([]); await load(); }
     catch (e) { setMsg({ error: (e as Error).message }); } finally { setBusy(false); }
   }
 
@@ -423,10 +449,10 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
       if (mode === "복사") {
         // 미실시는 원래 환자에게만 남긴다.
         const { missed: _, ...q } = p;
-        put(null, { member: Number(id), time, i: Number.MAX_SAFE_INTEGER }, q, `${p.name}님을 ${to.m.name} ${time}에 복사했어요${from.i < LOAD && toDraft(to) ? ". 아직 안 낸 시작 전 보고에도 반영돼요" : ""}`, { copyOf: from.member, ...(from.i >= LOAD && { load: from, was: p }) });
+        put(null, { member: Number(id), time, i: Number.MAX_SAFE_INTEGER }, q, `${p.name}님을 ${to.m.name} ${time}에 복사했어요${from.i >= LOAD || toDraft(to) ? ". 업무시작전 보고에도 반영돼요" : ""}`, { copyOf: from.member, ...(from.i >= LOAD && { load: from, was: p }) });
         return;
       }
-      put(from, { member: Number(id), time, i: Number.MAX_SAFE_INTEGER }, p, `${p.name}님을 ${to.m.name} ${time}(으)로 옮겼어요${from.i < LOAD && toDraft(to) ? ". 아직 안 낸 시작 전 보고에도 반영돼요" : ""}`, { was: p });
+      put(from, { member: Number(id), time, i: Number.MAX_SAFE_INTEGER }, p, `${p.name}님을 ${to.m.name} ${time}(으)로 옮겼어요${from.i >= LOAD || toDraft(to) ? ". 업무시작전 보고에도 반영돼요" : ""}`, { was: p });
     };
     const up = () => end(true), cancel = () => end(false), keys = (k: KeyboardEvent) => {
       if (k.key === "Escape") { end(false); return; }
@@ -476,6 +502,7 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
     const own = closed(c, s.time) ? [] : (c.start.slots[s.time] ?? []).map((p, i) => ({ p, i })).filter(y => y.p.name.trim() && (!c.onlyMoved || y.p.moved) && (y.p.inOff || !halfOff(c.start, s.part) || (s.part !== "lunch" && c.keep[s.part]))), more = loadAt.get(`${c.m.id}|${s.time}`);
     return more ? [...own, ...more] : own;
   };
+  inSlotRef.current = (c, time) => { const s = c.slots.find(x => x.time === time); return s ? inSlot(c, s).map(y => y.p) : []; };
   /** 이 환자를 고칠 수 있는가. 불러온 스케줄은 권한이 있는 사람만 고친다. */
   const mayEdit = (c: Col, i: number) => (i >= LOAD ? canLoad : c.can);
   /**
@@ -515,14 +542,16 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
   const cameFrom = (c: Col, p: Patient, i: number) => { const id = i >= LOAD ? loads[i - LOAD]?.row.member_id : p.home; return id === undefined || id === c.m.id ? undefined : everyone.find(x => x.m.id === id)?.m; };
   /** 이름 앞의 성. 보여 주기만 하고 이름에는 넣지 않는다. */
   const surname = (m: Member | undefined) => m && <span data-home={m.id} data-xl="skip" className="mr-0.5 shrink-0 rounded-[3px] bg-white px-[2px] text-[0.86em] font-extrabold leading-[1.25] tracking-normal" style={{ color: colors.get(m.id) }}>{m.name.slice(0, 1)}</span>;
-  /** 미실시로 적힌 환자인가. 시작 전 보고의 체크와 마감 보고의 미실시 환자를 함께 본다. 하루 두 번 가운데 한 번만 안 한 것을 마감 보고에만 적었으면 어느 시간인지 알 수 없어 둘 다 표시하고 알려 준다. */
+  /** 미실시로 적힌 환자인가. 시작 전 보고의 체크와 마감 보고의 미실시 환자를 함께 본다. 마감 보고에만 적었으면 어느 시간인지 알 수 없어 그 환자의 칸을 모두 표시한다. */
   const missNote = (c: Col, p: Patient): string => {
     if (!data?.d.missed) return "";
     if (p.missed) return "미실시";
     const id = `${c.m.id}|${nameKey(p.name)}`, n = missEnd.get(id);
     if (!n) return "";
     const same = Object.values(c.start.slots).flat().filter(x => nameKey(x.name) === nameKey(p.name));
-    return same.filter(x => x.missed).length >= n ? "" : same.length > n ? `미실시 (하루 ${same.length}번 중 ${n}번, 마감 보고에 적힘)` : "미실시";
+    if (same.filter(x => x.missed).length >= n) return "";
+    // 어느 시간인지 적지 않은, 하루 두 번 치료하는 입원환자는 두 번 다 안 한 것으로 센다(현황판과 같다).
+    return same.length > n && (p.type === "외래" || same.length > 2) ? `미실시 (하루 ${same.length}번 중 ${n}번, 마감 보고에 적힘)` : "미실시";
   };
   const missMark = (note: string) => note && <span data-miss data-xl="skip" className="mr-0.5 shrink-0 rounded-[3px] bg-white px-[2px] text-[0.86em] font-extrabold leading-[1.25] tracking-normal text-[#D92D20]">미</span>;
   const labelOf = (c: Col, time: string, p: Patient, i = 0) => { const v = coverOf(c.start, config.lunch, time, p); return `${v.times.length > 1 ? `${hm(v.from)}~${hm(v.to)}` : time} ${c.m.name} ${p.name}${p.type ? ` ${p.type}` : ""}${p.tx.length ? ` ${p.tx.join(", ")}` : ""}${i >= LOAD && loads[i - LOAD] ? ` (${everyone.find(x => x.m.id === loads[i - LOAD].row.member_id)?.m.name ?? ""}님의 불러온 스케줄)` : (m => (m ? ` (${m.name}님에게서 옮김)` : ""))(cameFrom(c, p, i))}${(t => (t ? `, ${t}` : ""))(missNote(c, p))}`; };
@@ -546,6 +575,27 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
           className={`${cls} cursor-grab select-none hover:border-[#0E6B78] ${held(at) ? "opacity-40" : ""}`}>{inside}{note}</button>
       : <span key={i} {...(memo ? { "data-tip": label, "data-memo": memo } : { title: label })} style={laneAt(lane)} className={cls}>{inside}{note}</span>;
   }
+  // 찾은 환자는 한 사람 스케줄에 여러 번 있을 수 있어 자리마다 센다. 장비사용의 이름표는 같은 환자라 세지 않는다.
+  const found = finding ? cols.flatMap(c => c.slots.flatMap(s => inSlot(c, s).filter(y => seen(y.p)).map(y => ({ c, time: s.time, name: y.p.name })))) : [];
+  const findBox = useRef<HTMLSpanElement>(null), names2 = useMemo(() => (find === null ? [] : [...new Set(cols.flatMap(c => c.slots.flatMap(s => inSlotRef.current(c, s.time).map(p => p.name.trim()))))].filter(Boolean).sort((a, b) => a.localeCompare(b, "ko"))), [find === null, cols]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 다른 곳을 누르면 원래대로 보인다. 찾은 환자를 누르거나 끄는 것과 뜬 창은 그대로 두고, 표의 빈 칸을 누른 것은 새로 넣기로 이어지지 않게 막는다.
+  useEffect(() => {
+    if (find === null) return;
+    const click = (e: MouseEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (!t || dragged.current || findBox.current?.contains(t) || t.closest("[data-chip], [data-wide], dialog, [role=dialog], [role=alertdialog]")) return;
+      setFind(null);
+      if (box.current?.contains(t)) { e.stopPropagation(); e.preventDefault(); }
+    };
+    document.addEventListener("click", click, true);
+    return () => document.removeEventListener("click", click, true);
+  }, [find === null]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 찾은 첫 환자가 표 밖에 있으면 보이는 곳까지 옮긴다.
+  useEffect(() => {
+    if (!finding) return;
+    const t = window.setTimeout(() => box.current?.querySelector("[data-cell] [data-chip], [data-cell] span[title]")?.scrollIntoView({ block: "nearest", inline: "nearest" }), 150);
+    return () => window.clearTimeout(t);
+  }, [finding, date]);
   const events = data?.date === date ? data.d.events : [];
   const offs = shown.filter(c => c.off), halves = shown.filter(c => !c.off && c.half), waiting = shown.filter(c => !c.report && !c.off && c.m.role !== "leader");
 
@@ -585,6 +635,12 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
         {offs.length > 0 && <span className="text-[#7A5200]">휴가 {offs.map(c => c.m.name).join(", ")}</span>}
         {halves.length > 0 && <span className="text-[#7A5200]">반차 {halves.map(c => `${c.m.name}(${c.half === "am" ? "오전" : "오후"})`).join(", ")}</span>}
         {waiting.length > 0 && <span className="text-[#A86A00]">아직 안 냄 {waiting.map(c => c.m.name).join(", ")}</span>}
+        {everyone.some(c => c.can) && <span data-xl="skip" role="group" aria-label="실행취소와 다시 실행" className="inline-flex gap-1">
+          {([["실행취소", undoName, false, "M9 7H15.5a4.5 4.5 0 0 1 0 9H8M9 7l3.2-3.2M9 7l3.2 3.2", "Ctrl+Z"], ["다시 실행", redoName, true, "M15 7H8.5a4.5 4.5 0 0 0 0 9H16M15 7l-3.2-3.2M15 7l-3.2 3.2", "Ctrl+Y"]] as const).map(([name, what, redo, path, key]) => (
+            <button key={name} type="button" disabled={busy || !what} onClick={() => stepBack(redo)} aria-label={what ? `${name}: ${what}` : name} title={what ? `${name} (${key})\n${what}` : `${redo ? "다시 할" : "되돌릴"} 것이 없어요`}
+              className="grid h-7 w-8 place-items-center rounded-md border border-[#F0B67F] bg-[#FFE4C9] text-[#A5490B] enabled:hover:bg-[#FFD3A8] disabled:border-[#F3DCC6] disabled:bg-[#FFF3E7] disabled:text-[#DDB794]">
+              <svg aria-hidden viewBox="0 0 24 20" className="h-[18px] w-[22px]" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d={path} /></svg></button>))}
+        </span>}
         <span data-xl="skip" aria-live="polite" className={`text-[15px] font-medium ${msg.error ? "text-[#A42A22]" : "text-[#0B6B4F]"}`}>{msg.error ?? msg.ok ?? ""}</span>
       </div>
       {skipped.length > 0 && <div role="alert" data-xl="skip" className="mt-1.5 flex w-fit max-w-full items-start gap-3 rounded-md border border-[#E3B565] bg-[#FFF8E8] px-3 py-1.5 text-[15px] text-[#7A5200]">
@@ -598,6 +654,14 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
         <div role="group" aria-label="외래·입원" className="inline-flex overflow-hidden rounded-md border border-[#C9D6DE]">
           {KINDS.map(([k, l]) => <button key={l} type="button" aria-pressed={kind === k} onClick={() => setKind(k)} className={`whitespace-nowrap border-l border-[#C9D6DE] px-3 py-1 text-[14px] font-medium first:border-l-0 ${kind === k ? (k === "외래" ? "bg-[#174A8B] text-white" : k === "입원" ? "bg-[#2C5F9E] text-white" : "bg-[#10263A] text-white") : "bg-white text-[#3B5566] hover:bg-[#EEF3F6]"}`}>{l}</button>)}
         </div>
+        {!fixed && <span ref={findBox} data-xl="skip" className="inline-flex items-center gap-2">
+          {find === null ? <button type="button" onClick={() => setFind("")} title="이름을 적으면 그 환자만 보여요. 다른 곳을 누르면 원래대로 돌아가요" className="inline-flex items-center gap-1.5 rounded-md border border-[#0E6B78] bg-white px-3 py-1 text-[14px] font-semibold text-[#0B5862] hover:bg-[#E3F3F5]">
+            <svg aria-hidden viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="7" cy="7" r="4.6" /><path d="m10.6 10.6 3.4 3.4" /></svg>환자찾기</button>
+            : <><input autoFocus aria-label="찾을 환자이름" placeholder="환자이름" list="find-names" maxLength={40} value={find} onChange={e => setFind(e.target.value)} onKeyDown={e => { if (e.key === "Escape") { e.preventDefault(); setFind(null); } }} className="h-8 w-40 rounded-md border-2 border-[#0E6B78] bg-white px-2 text-[15px] outline-none" />
+              <datalist id="find-names">{names2.map(n => <option key={n} value={n} />)}</datalist>
+              <button type="button" onClick={() => setFind(null)} className="rounded-md border border-[#C9D6DE] bg-white px-2 py-1 text-[13px] text-[#3B5566] hover:border-[#0E6B78]">원래대로</button>
+              <span aria-live="polite" className={`max-w-[34rem] truncate text-[14px] font-medium ${finding && !found.length ? "text-[#A42A22]" : "text-[#0B5862]"}`}>{!finding ? "이름을 적어 주세요. 일부만 적어도 돼요" : found.length ? `${found.length}곳: ${found.slice(0, 6).map(x => `${x.c.m.name} ${x.time}`).join(", ")}${found.length > 6 ? " …" : ""}` : "이날 스케줄에 없어요"}</span></>}
+        </span>}
         {leader && !fixed && data && <button type="button" data-xl="skip" role="switch" aria-checked={data.d.missOnly} disabled={busy} onClick={toggleMiss} title="켜면 이름 앞의 빨간 「미」를 팀장만 봐요. 끄면 전체스케줄을 보는 모두에게 보여요. 모든 PC에 함께 적용돼요"
           className={`inline-flex items-center gap-2 rounded-md border px-3 py-1 text-[14px] font-medium disabled:opacity-50 ${data.d.missOnly ? "border-[#D92D20] bg-[#FFF5F4] text-[#8F1D14]" : "border-[#C9D6DE] bg-white text-[#5B7180] hover:border-[#D92D20]"}`}>
           미실시 팀장만 보기<span aria-hidden className={`relative h-4 w-7 rounded-full transition-colors ${data.d.missOnly ? "bg-[#D92D20]" : "bg-[#C9D6DE]"}`}><i className={`absolute top-0.5 h-3 w-3 rounded-full bg-white transition-[left] ${data.d.missOnly ? "left-3.5" : "left-0.5"}`} /></span>
@@ -669,7 +733,7 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
               return (
                 <div key={key} data-cell={key} style={{ gridColumn: x + 2, gridRow: `${line(from)} / ${line(from + c.start.interval)}` }}
                   onClick={open ? e => { if (e.target === e.currentTarget && !dragged.current) setEdit({ from: null, to: { member: c.m.id, time: s.time, i: Number.MAX_SAFE_INTEGER }, patient: fresh() }); } : undefined}
-                  title={hidden ? `${tx ? "보이지 않는" : kind === "외래" ? "외래가 아닌" : "입원이 아닌"} 환자 ${hidden}명이 더 있어요` : undefined}
+                  title={hidden ? `${finding ? "찾는 환자가 아닌" : tx ? "보이지 않는" : kind === "외래" ? "외래가 아닌" : "입원이 아닌"} 환자 ${hidden}명이 더 있어요` : undefined}
                   className={`group relative flex min-w-0 flex-col gap-0.5 border-l border-t border-[#DFE7EC] p-0.5 ${drag?.cells?.includes(key) ? "bg-[#D6F0E0] shadow-[inset_0_0_0_2px_#0E6B78]" : shut ? "bg-[#F8F6EF]" : rest ? OFF : s.part === "lunch" ? "bg-[#FFFDF5]" : ""} ${open ? `cursor-cell ${rest ? "hover:shadow-[inset_0_0_0_2px_#E3B565]" : "hover:bg-[#F4F9FA]"}` : ""}`}>
                   {here.map(y => piece(c, y))}
                   {head && <span className={`pointer-events-none relative px-1 text-[12px] font-semibold ${s.part === "lunch" ? "text-[#A08F5C]" : "text-[#7A5200]"}`}>{why}</span>}

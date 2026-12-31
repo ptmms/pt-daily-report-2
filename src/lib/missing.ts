@@ -1,4 +1,4 @@
-import { type Config, type EndReport, OTHER, isHidden, itemLabel } from "../domain";
+import { type Config, type EndReport, OTHER, blockOrder, isHidden, itemLabel } from "../domain";
 
 export type Missing = { /** EndReportForm 의 칸 id(end-…) */ at: string; text: string; /** 몇 번째 줄 */ row?: number; /** 처음 덜 적은 칸 */ need?: Need };
 /** type 외래·입원, pick 색 띠의 고르기, kind 긍정·부정, etc 「기타」 내용, text 글 칸 */
@@ -30,7 +30,9 @@ export function missingItems(v: EndReport, cfg: Config): Missing[] {
   if (shown("incident")) v.incidents.forEach((r, i) => { if (r.reason.trim() || r.type || r.items.length)
     add("incident", itemLabel(cfg, "incident"), r.reason.trim().slice(0, 20), i, [[!r.kind && "구분", "kind"], type(r.type), [empty(r.items, r.etc) && "사유", need(r.items)], [!r.reason.trim() && "환자이름·간단내용", "text"]]); });
   if (shown("activity")) v.activities.forEach((r, i) => { if (r.kind || r.reason.trim()) add("activity", itemLabel(cfg, "activity"), r.kind || r.reason.trim().slice(0, 20), i, [[!r.kind && "긍정·부정", "kind"], [!r.reason.trim() && "사유", "text"]]); });
-  return out;
+  // 보고 화면에 놓인 차례대로 알린다.
+  const at = new Map(blockOrder(cfg).map((k, i) => [k, i]));
+  return out.sort((a, b) => (at.get(a.at) ?? 99) - (at.get(b.at) ?? 99));
 }
 
 const SELECT: Record<Need, string> = { kind: '[role="group"][aria-label$=" 구분"] input', type: '[role="group"][aria-label$="외래/입원"] input', pick: "[data-pick] input", etc: '[aria-label$="기타 내용"]', text: 'textarea, [aria-label$="간단사유"], [aria-label="기타 활동 사유"]' };

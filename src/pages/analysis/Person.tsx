@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import type { ChartConfiguration } from "chart.js";
 import Chart from "../../components/Chart";
 import { inputCls } from "../../components/fields";
-import { PARTS, PART_COLOR, itemLabel, num } from "../../domain";
+import { type Config, orderedKeys, PARTS, PART_COLOR, itemLabel, num } from "../../domain";
 import { HOURS, KPI, aggregate, fmtU } from "../../lib/analysis";
 import { compareTo, personInsights, pointRows, weekdaysOf } from "../../lib/insights";
 import { useSession } from "../../lib/session";
@@ -18,7 +18,9 @@ const CARDS = ["treated", "perDay", "missRate", "extra", "fee", "feePerDay", "sc
 const RANKED = ["perDay", "feePerDay", "score", "missRate"];
 /** 팀원 선택에서 「팀원전체」. 치료실은 그 이름이 값이다. */
 const ALL = "all";
-export const COMPARE_ITEMS = ["schedule", "missed", "extra", "saturday", "lunch", "consult", "experience", "d3", "tetrax"] as const;
+export const COMPARE_ITEMS = ["schedule", "missed", "extra", "saturday", "lunch", "farmer", "consult", "experience", "d3", "tetrax"] as const;
+/** 견주는 항목을 설정에서 정한 순서로. 모두에게서 감춘 항목은 뺀다. */
+export const compareItems = (cfg: Config) => { const at = orderedKeys(cfg); return COMPARE_ITEMS.filter(k => !cfg.hidden.includes(k)).sort((a, b) => at.indexOf(a) - at.indexOf(b)); };
 
 export default function Person({ first = "" }: { /** 처음에 고를 사람(엑셀에 옮길 때) */ first?: string }) {
   const { cfg, members, cur, prev, yearly, was, unfinished, ext, data } = useAnalysis();
@@ -46,9 +48,9 @@ export default function Person({ first = "" }: { /** 처음에 고를 사람(엑
     };
     const items: ChartConfiguration = {
       type: "bar",
-      data: { labels: COMPARE_ITEMS.map(k => itemLabel(cfg, k)), datasets: [
-        { label: `${me.name} (하루 평균)`, data: COMPARE_ITEMS.map(k => (a.pd ? (a.m[k] ?? 0) / a.pd : 0)), backgroundColor: PART_COLOR[me.part], borderRadius: 3 },
-        { label: "팀 1인 하루 평균", data: COMPARE_ITEMS.map(k => (team.pd ? (team.m[k] ?? 0) / team.pd : 0)), backgroundColor: "#C9D6DE", borderRadius: 3 },
+      data: { labels: compareItems(cfg).map(k => itemLabel(cfg, k)), datasets: [
+        { label: `${me.name} (하루 평균)`, data: compareItems(cfg).map(k => (a.pd ? (a.m[k] ?? 0) / a.pd : 0)), backgroundColor: PART_COLOR[me.part], borderRadius: 3 },
+        { label: "팀 1인 하루 평균", data: compareItems(cfg).map(k => (team.pd ? (team.m[k] ?? 0) / team.pd : 0)), backgroundColor: "#C9D6DE", borderRadius: 3 },
       ] },
       options: { indexAxis: "y", plugins: { legend: { position: "bottom" } }, scales: { x: { beginAtZero: true } } },
     };

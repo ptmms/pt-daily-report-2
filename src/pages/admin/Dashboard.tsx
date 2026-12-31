@@ -7,7 +7,7 @@ import MemberRecords from "../../components/MemberRecords";
 import VoicePopup from "../../components/VoicePopup";
 import ScheduleEditor from "../../components/ScheduleEditor";
 import {
-  type ActivityMark, activityBasis, activityProposal, boardKey, type Config, type DayInput, type EndReport, DUTY_KEYS, DUTY_LABEL, type DutyKey, type FillKey, FILL_KEYS, type FillSum, fillPeriod, isDoer, lunchOnDuty, ITEM_KEYS, ITEM_LABEL, ITEM_NO, type Member, PARTS, PART_COLOR, SEVERE_INCIDENTS,
+  type ActivityMark, activityBasis, activityProposal, boardKey, type Config, type DayInput, type EndReport, DUTY_KEYS, DUTY_LABEL, type DutyKey, type FillKey, FILL_KEYS, type FillSum, fillPeriod, isDoer, lunchOnDuty, DEFAULT_CONFIG, itemNos, nameOf, orderedKeys, type Member, PARTS, PART_COLOR, SEVERE_INCIDENTS,
   type StartReport, HALF_LABEL, addDays, autoDuties, boardMetrics, boardOff, dutyId, duties, fillId, halfOf, dateKo, datesBetween, emptyEnd, emptyStart, fee, hasSevere, isHidden, itemLabel, itemPoints, metrics, normalizeEnd, normalizeStart, num, onLeave, round1, timeKo, won,
 } from "../../domain";
 import { api } from "../../lib/api";
@@ -35,9 +35,14 @@ const SCORE = "text-[#CF5650]";
 const Both = ({ n, p, zero = true }: { n: React.ReactNode; p: number; /** 둘 다 0 이면 옅게 */ zero?: boolean }) => (
   <span className={`whitespace-nowrap ${zero && !p && (n === 0 || n === "0") ? "text-[#A9BAC5]" : ""}`}>{n} <span className={`text-[13px] font-normal ${p < 0 ? "text-[#B3261E]" : p ? SCORE : "text-[#A9BAC5]"}`}>({num(p)}점)</span></span>
 );
+/** 하루를 볼 때 보고 보내지 않음 줄의 상태. 9시와 18시를 기다리지 않고 보내는 대로 「보냄」이 된다. 점수는 정한 시각에 붙는다. */
+function SentMark({ sent, late, over, off }: { sent: boolean; late: boolean; over: boolean; off: boolean }) {
+  const [t, cls] = sent ? (late ? ["늦게 보냄", "bg-[#FFE9C7] text-[#7A5200]"] : ["보냄", "bg-[#CDEBD8] text-[#0B5A3C]"]) : off ? ["", ""] : over ? ["안 보냄", "bg-[#F9DEDA] text-[#9A2B22]"] : ["아직", "bg-white text-[#6B8392]"];
+  return t ? <span data-sent={t} className={`mt-0.5 ml-auto block w-fit whitespace-nowrap rounded px-1 text-[12px] font-semibold leading-[17px] ${cls}`}>{t}</span> : null;
+}
 /** 「보고 보내지 않음·미실시 없음」 줄의 값. 보고를 보낸 사람은 위 항목들과 같은 보통 글씨, 아직 안 보낸 사람은 옅은 글씨로 적는다. */
-const DutyValue = ({ n, p, sent, only }: { n: number; p: number; sent: boolean; /** 점수만 */ only?: boolean }) => (
-  <span className={`whitespace-nowrap font-normal ${sent ? "" : "text-[#A9BAC5]"}`}>{!only && <>{num(n)} </>}<span className={`text-[13px] ${p < 0 ? "text-[#B3261E]" : !sent ? "" : p ? SCORE : "text-[#0B5862]"}`}>({num(p)}점)</span></span>
+const DutyValue = ({ n, p, sent, only, bare }: { n: number; p: number; sent: boolean; /** 점수만 */ only?: boolean; /** 건수만 */ bare?: boolean }) => (
+  <span className={`whitespace-nowrap font-normal ${sent ? "" : "text-[#A9BAC5]"}`}>{!only && <>{num(n)} </>}{!bare && <span className={`text-[13px] ${p < 0 ? "text-[#B3261E]" : !sent ? "" : p ? SCORE : "text-[#0B5862]"}`}>({num(p)}점)</span>}</span>
 );
 const waiting = (d?: Day) => { const b = d?.end ? activityBasis(d.end) : ""; return !!b && d!.mark?.basis !== b; };
 
@@ -113,6 +118,8 @@ function Board({ fixed, onCum }: { fixed?: { from: string; to: string }; onCum: 
       // 기간: 업무자동화와 점심시간 치료는 하루 평균으로 적고, 합계에는 휴가인 날을 본인의 하루 평균으로 채운다.
       const avg = days.length > 1 ? fillPeriod(days.map(x => x.day), data.config) : {};
       for (const [k, x] of Object.entries(avg)) { sum[k] = (sum[k] ?? 0) + x.offN; points[k] = round1((points[k] ?? 0) + x.offP); }
+      // 미실시가 없는 날의 점수는 「미실시 환자」 줄에 나온다. 그 줄을 감췄으면 「미실시 없음」 줄에 그대로 둔다(두 줄에 함께 적으면 두 번 더한 것처럼 보인다).
+      if (points.noMissed && !data.config.hidden.includes("missed")) { points.missed = round1((points.missed ?? 0) + points.noMissed); delete points.noMissed; }
       const acts = days.flatMap(x => (x.day.end ? normalizeEnd(x.day.end).activities : []));
       return [m.id, { good: acts.filter(x => x.kind === "긍정").length, bad: acts.filter(x => x.kind === "부정").length, days, avg, m: sum, base, fee: f, /** 항목마다의 점수. 총 평가 점수는 이것의 합계 */ points, duty, score: round1(Object.values(points).reduce((a, b) => a + b, 0)), started, ended }];
     }));
@@ -141,9 +148,9 @@ function Board({ fixed, onCum }: { fixed?: { from: string; to: string }; onCum: 
     reload();
   }
 
+  const nos = itemNos(view?.config ?? DEFAULT_CONFIG);
   const rows: { key: string; label: string; no?: string }[] = [
-    ...ITEM_KEYS.filter(k => k !== "attendance").map(k => ({ key: k as string, label: view ? itemLabel(view.config, k) : ITEM_LABEL[k], no: ITEM_NO[k] })),
-    ...(view?.config.items ?? []).map(it => ({ key: `custom:${it.id}`, label: it.label })),
+    ...orderedKeys(view?.config ?? DEFAULT_CONFIG).filter(k => k !== "attendance").map(k => ({ key: k, label: nameOf(view?.config ?? DEFAULT_CONFIG, k), no: nos[k] })),
   ].filter(r => !view || (!isHidden(view.config, r.key) && (!view.ordered.length || view.ordered.some(m => !isHidden(view.config, r.key, m.part) || view.per.get(m.id)!.m[r.key]))));
   const severe = view && single ? view.ordered.filter(m => hasSevere(view.per.get(m.id)!.days[0]?.day.end)) : [];
   const pending = view && !isHidden(view.config, "activity") ? view.ordered.filter(m => view.per.get(m.id)!.days.some(x => waiting(x.day))) : [];
@@ -258,6 +265,7 @@ function Board({ fixed, onCum }: { fixed?: { from: string; to: string }; onCum: 
                           {picked.includes(m.id) && <span aria-hidden>✓</span>}{offMark}{halfMark}{m.name}
                         </button>
                       ) : <span className="block text-[15px] font-semibold">{offMark}{halfMark}{m.name}</span>}
+                      {single && d?.startRow && <span className="block text-xs font-normal whitespace-nowrap text-[#0B6B4F]" title="시작 전 보고를 보낸 시각이에요">시작 {timeKo(d.startRow.submitted_at).split(" ").pop()}</span>}
                       <span className={`block text-xs font-normal ${p.ended ? "text-[#0B6B4F]" : "text-[#9AACB8]"}`}>
                         {single ? (d?.endRow ? `마감 ${timeKo(d.endRow.updated_at).split(" ").pop()}` : off ? "보고 안 함" : "마감 전") : `마감 ${p.ended}일`}
                       </span>
@@ -271,13 +279,16 @@ function Board({ fixed, onCum }: { fixed?: { from: string; to: string }; onCum: 
             <tbody>
               {/* 항목 없이 저절로 붙는 점수. 설정에서 점수를 정한 것만 보인다. */}
               {DUTY_KEYS.filter(k => view.config.weights[k]).map(k => {
+                const moved = k === "noMissed" && !view.config.hidden.includes("missed");
                 const n = view.ordered.reduce((a, m) => a + view.per.get(m.id)!.duty[k], 0), q = view.ordered.reduce((a, m) => a + (view.per.get(m.id)!.points[k] ?? 0), 0);
                 return (
                   <tr key={k} className={`border-t border-[#D5E0E7] ${DUTY_BG}`}>
-                    <th scope="row" className={th.replace("bg-white", DUTY_BG)}><span className="mr-2 inline-block w-5" /><span className="inline-block align-middle leading-tight">{DUTY_LABEL[k]}<span className="block text-[12px] font-normal text-[#5B7180]">옅은 글씨는 아직 안 보낸 사람</span></span></th>
+                    <th scope="row" className={th.replace("bg-white", DUTY_BG)}><span className="mr-2 inline-block w-5" /><span className="inline-block align-middle leading-tight">{DUTY_LABEL[k]}<span className="block text-[12px] font-normal text-[#5B7180]">{k === "noMissed" ? (moved ? `점수는 아래 「${itemLabel(view.config, "missed")}」에 들어가요` : "마감 보고를 보내면 바로 세요") : single ? <>보냄 <b className="font-semibold text-[#0B6B4F]">{view.ordered.filter(m => view.per.get(m.id)![k === "noStart" ? "started" : "ended"]).length}</b>/{view.due(k === "noStart" ? "started" : "ended")}명 · 보내면 바로 바뀌어요</> : "옅은 글씨는 안 보낸 사람"}</span></span></th>
                     {view.ordered.map(m => { const p = view.per.get(m.id)!; const sent = k === "noStart" ? p.started : p.ended, tip = `${k === "noStart" ? "시작 전 보고" : "마감 보고"} ${!sent ? "안 보냄" : single ? "보냄" : `${sent}일 보냄`}`;
-                      if (!single || !leader) return <td key={m.id} className={`${td} ${rest(m.id)}`} title={tip}>{byDay(m, DUTY_LABEL[k], <DutyValue n={p.duty[k]} p={p.points[k] ?? 0} sent={!!sent} />)}</td>;
-                      const day = p.days[0].day, v = day.board?.[dutyId(k)], auto = Number(autoDuties(day, view.config)[k]);
+                      if (!single) return <td key={m.id} className={`${td} ${rest(m.id)}`} title={tip}>{byDay(m, DUTY_LABEL[k], <DutyValue n={p.duty[k]} p={p.points[k] ?? 0} sent={!!sent} bare={moved} />)}</td>;
+                      const day = p.days[0].day, state = k === "noMissed" ? null : <SentMark sent={!!sent} late={!!day.late?.[k === "noStart" ? "start" : "end"]} over={!!day.expected?.[k === "noStart" ? "start" : "end"]} off={view.off.has(m.id)} />;
+                      if (!leader) return <td key={m.id} className={`${td} ${rest(m.id)}`} title={tip}><DutyValue n={p.duty[k]} p={p.points[k] ?? 0} sent={!!sent} bare={moved} />{state}</td>;
+                      const v = day.board?.[dutyId(k)], auto = Number(autoDuties(day, view.config)[k]);
                       return (
                         <td key={m.id} className={`border-l border-[#E6ECF0] px-2 py-1 ${rest(m.id)}`}>
                           <span className="flex items-center justify-end gap-1">
@@ -286,14 +297,16 @@ function Board({ fixed, onCum }: { fixed?: { from: string; to: string }; onCum: 
                             onBlur={e => { if (e.target.value !== String(v ?? "")) saveBoard(m.id, dutyId(k), e.target.value); }}
                             onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); }}
                             className={`h-7 w-7 rounded border border-[#C9D6DE] bg-white px-1 text-center tabular-nums outline-none focus:border-[#0E6B78] [&:not(:placeholder-shown)]:border-[#0E6B78] [&:not(:placeholder-shown)]:bg-[#E3F3F5] ${sent ? "placeholder:text-[#10263A]!" : "placeholder:text-[#A9BAC5]!"}`} />
-                          <DutyValue only n={p.duty[k]} p={p.points[k] ?? 0} sent={!!sent} /></span>
+                          {!moved && <DutyValue only n={p.duty[k]} p={p.points[k] ?? 0} sent={!!sent} />}</span>
+                          {state}
                         </td>
                       ); })}
-                    <td className={`${td} font-semibold`}><Both n={num(n)} p={q} /></td><td className="px-2 py-2 text-right tabular-nums"><Both n={num(n / people(k))} p={q / people(k)} /></td>{countCell(k, DUTY_LABEL[k])}
+                    <td className={`${td} font-semibold`}>{moved ? num(n) : <Both n={num(n)} p={q} />}</td><td className="px-2 py-2 text-right tabular-nums">{moved ? num(n / people(k)) : <Both n={num(n / people(k))} p={q / people(k)} />}</td>{countCell(k, DUTY_LABEL[k])}
                   </tr>
                 );
               })}
-              {rows.map(r => {
+              {rows.map((r, at) => {
+                const auto = AUTO.includes(r.key), head = auto && !AUTO.includes(rows[at - 1]?.key ?? ""), sub = auto ? r.label.replace(/^업무자동화\s*\((.+)\)$/, "$1") : r.label;
                 const vals = view.ordered.map(m => view.per.get(m.id)!.m[r.key] ?? 0);
                 const sum = vals.reduce((a, b) => a + b, 0), pts = view.ordered.map(m => view.per.get(m.id)!.points[r.key] ?? 0), ptSum = round1(pts.reduce((a, b) => a + b, 0));
                 const byAvg = !single && FILL_KEYS.includes(r.key as FillKey) && view.config.roomFill[r.key as FillKey], avgs = byAvg ? view.ordered.map(m => view.per.get(m.id)!.avg[r.key as FillKey]) : [], avgN = avgs.reduce((a, x) => a + (x?.perN ?? 0), 0), avgP = avgs.reduce((a, x) => a + (x?.perP ?? 0), 0);
@@ -301,8 +314,9 @@ function Board({ fixed, onCum }: { fixed?: { from: string; to: string }; onCum: 
                 const openHere = open?.key === r.key ? view.ordered.find(m => m.id === open.memberId) : undefined;
                 return (
                   <Fragment key={r.key}>
-                    <tr className={`border-t border-[#E6ECF0] ${openHere ? "bg-[#E3F0F2]" : "hover:bg-[#F7FAFB]"}`}>
-                      <th scope="row" className={`${th} ${openHere ? "bg-[#E3F0F2]" : ""}`}><span className="mr-2 inline-block w-5 text-right text-sm text-[#7C93A2]">{r.no}</span>{r.key === "activity" ? <span className="inline-flex items-center gap-3 align-middle">{r.label}<TwoLines good="긍정" bad="부정" /></span> : byAvg ? <span className="inline-block align-middle leading-tight">{r.label}<span className="block text-[12px] font-normal text-[#5B7180]">하루 평균, 작은 글씨는 기간 합계</span></span> : r.label}</th>
+                    {head && <AutoHead no={r.no} keys={rows.filter(x => AUTO.includes(x.key)).map(x => x.key as FillKey)} view={view} single={single} people={people} th={th} td={td} rest={rest} />}
+                    <tr className={`${auto ? "border-t border-dashed border-[#DCE5EA]" : "border-t border-[#E6ECF0]"} ${openHere ? "bg-[#E3F0F2]" : "hover:bg-[#F7FAFB]"}`}>
+                      <th scope="row" className={`${th} ${openHere ? "bg-[#E3F0F2]" : ""}`}><span className="mr-2 inline-block w-5 text-right text-sm text-[#7C93A2]">{auto ? "" : r.no}</span>{auto && <span aria-hidden className="mr-2 inline-block h-3 w-3 -translate-y-0.5 rounded-bl border-b border-l border-[#9AACB8]" />}{r.key === "activity" ? <span className="inline-flex items-center gap-3 align-middle">{r.label}<TwoLines good="긍정" bad="부정" /></span> : byAvg ? <span className="inline-block align-middle leading-tight">{sub}<span className="block text-[12px] font-normal text-[#5B7180]">하루 평균, 작은 글씨는 기간 합계</span></span> : sub}</th>
                       {view.ordered.map((m, i) => {
                         const d = view.per.get(m.id)!.days[0]?.day;
                         const filled = view.per.get(m.id)!.days.some(x => x.day.fill?.[r.key as FillKey] !== undefined);
@@ -311,7 +325,7 @@ function Board({ fixed, onCum }: { fixed?: { from: string; to: string }; onCum: 
                         if (r.key === "am830" && single) shown = d?.end ? (normalizeEnd(d.end).am830 || <span className="text-[#C2CFD7]">—</span>) : <span className="text-[#C2CFD7]">—</span>;
                         if (r.key === "incident" && view.per.get(m.id)!.days.some(x => x.day.end?.incidents?.some(y => SEVERE_INCIDENTS.includes(y.kind))))
                           shown = <span className="rounded bg-[#C0352B] px-2 py-0.5 font-semibold text-white">{vals[i]} 위해</span>;
-                        if (r.key !== "activity" && !(r.key === "am830" && single && !d?.end)) shown = avgs[i] ? <DayAvg x={avgs[i]!} n={vals[i]} p={pts[i]} /> : <Both n={shown} p={pts[i]} />;
+                        if (r.key !== "activity" && !(r.key === "am830" && single && !d?.end)) shown = auto ? (avgs[i] ? <DayAvg bare x={avgs[i]!} n={vals[i]} p={pts[i]} /> : <span className={vals[i] ? "" : "text-[#A9BAC5]"}>{shown}</span>) : avgs[i] ? <DayAvg x={avgs[i]!} n={vals[i]} p={pts[i]} /> : <Both n={shown} p={pts[i]} />;
                         if (r.key === "schedule" && single && d?.start && (d.start.halfAm || d.start.halfPm))
                           shown = <span className="inline-flex items-center gap-1.5"><span className="rounded bg-[#FFF4DC] px-1.5 text-xs font-semibold text-[#7A5200]">{d.leave ? "휴가" : d.start.halfAm && d.start.halfPm ? "오전·오후반휴" : d.start.halfAm ? "오전반휴" : "오후반휴"}</span>{shown}</span>;
                         if (r.key === "activity") shown = <TwoLines good={view.per.get(m.id)!.good} bad={view.per.get(m.id)!.bad} />;
@@ -319,7 +333,7 @@ function Board({ fixed, onCum }: { fixed?: { from: string; to: string }; onCum: 
                           shown = <span className="inline-flex items-center gap-1.5"><span className="rounded bg-[#FFE3A3] px-1.5 text-xs font-semibold text-[#7A5200]">수락 전</span>{shown}</span>;
                         const edited = filled && view.per.get(m.id)!.days.some(x => x.day.fill?.[r.key as FillKey] !== x.day.avg?.[r.key as FillKey]);
                         // 이 치료실에서 감춘 항목이고 적힌 것도 없으면 0 대신 빈 표시
-                        if (!vals[i] && isHidden(view.config, r.key, m.part)) shown = <span className="text-[#C2CFD7]" title="이 치료실의 보고에는 없는 항목이에요">—</span>;
+                        if (!vals[i] && !pts[i] && isHidden(view.config, r.key, m.part)) shown = <span className="text-[#C2CFD7]" title="이 치료실의 보고에는 없는 항목이에요">—</span>;
                         const on = openHere?.id === m.id;
                         return (
                           <td key={m.id} className={`border-l border-[#E6ECF0] p-0 ${rest(m.id)}`}>
@@ -328,8 +342,8 @@ function Board({ fixed, onCum }: { fixed?: { from: string; to: string }; onCum: 
                           </td>
                         );
                       })}
-                      <td className={`${td} font-semibold`}>{r.key === "activity" ? <TwoLines good={acts.good} bad={acts.bad} /> : byAvg ? <TwoSums a={<Both n={num2(avgN)} p={avgP} />} b={<Both n={num(sum)} p={ptSum} />} /> : <Both n={num(sum)} p={ptSum} />}</td>
-                      <td className="px-3 py-2 text-right tabular-nums text-[#3B5566]">{r.key === "activity" ? <TwoLines good={acts.good / people(r.key)} bad={acts.bad / people(r.key)} /> : byAvg ? <TwoSums a={<Both n={num2(avgN / people(r.key))} p={avgP / people(r.key)} />} b={<Both n={num(sum / people(r.key))} p={ptSum / people(r.key)} />} /> : <Both n={num(sum / people(r.key))} p={ptSum / people(r.key)} />}</td>
+                      <td className={`${td} font-semibold`}>{r.key === "activity" ? <TwoLines good={acts.good} bad={acts.bad} /> : auto ? (byAvg ? <TwoSums a={num2(avgN)} b={num(sum)} /> : num(sum)) : byAvg ? <TwoSums a={<Both n={num2(avgN)} p={avgP} />} b={<Both n={num(sum)} p={ptSum} />} /> : <Both n={num(sum)} p={ptSum} />}</td>
+                      <td className="px-3 py-2 text-right tabular-nums text-[#3B5566]">{r.key === "activity" ? <TwoLines good={acts.good / people(r.key)} bad={acts.bad / people(r.key)} /> : auto ? (byAvg ? <TwoSums a={num2(avgN / people(r.key))} b={num(sum / people(r.key))} /> : num(sum / people(r.key))) : byAvg ? <TwoSums a={<Both n={num2(avgN / people(r.key))} p={avgP / people(r.key)} />} b={<Both n={num(sum / people(r.key))} p={ptSum / people(r.key)} />} /> : <Both n={num(sum / people(r.key))} p={ptSum / people(r.key)} />}</td>
                       {countCell(r.key, r.label)}
                     </tr>
                     {openHere && (
@@ -346,7 +360,7 @@ function Board({ fixed, onCum }: { fixed?: { from: string; to: string }; onCum: 
                 );
               })}
               <tr className="border-t border-[#E6ECF0] bg-[#FBF8EF]">
-                <th scope="row" className={`${th} bg-[#FBF8EF]`}><span className="mr-2 inline-block w-5 text-right text-sm text-[#7C93A2]">{ITEM_NO.attendance}</span>근태확인 <span className="text-sm text-[#8A7A4A]">{single && admin ? "팀장 입력 + 수락한 기타 활동" : ""}</span></th>
+                <th scope="row" className={`${th} bg-[#FBF8EF]`}><span className="mr-2 inline-block w-5 text-right text-sm text-[#7C93A2]">{nos.attendance}</span>근태확인 <span className="text-sm text-[#8A7A4A]">{single && admin ? "팀장 입력 + 수락한 기타 활동" : ""}</span></th>
                 {view.ordered.map(m => {
                   const p = view.per.get(m.id)!, att = p.days[0]?.day.attendance;
                   return single && admin ? (
@@ -441,7 +455,26 @@ function Board({ fixed, onCum }: { fixed?: { from: string; to: string }; onCum: 
 const num2 = (n: number) => (Math.round(n * 100) / 100).toLocaleString("ko-KR");
 const TwoSums = ({ a, b }: { a: React.ReactNode; b: React.ReactNode }) => <span className="inline-grid justify-items-end leading-tight"><span>{a}</span><span className="whitespace-nowrap text-[12px] font-normal text-[#5B7180]">합계 {b}</span></span>;
 /** 기간의 업무자동화·점심시간 치료 한 칸: 하루 평균, 그 아래 기간 합계 */
-const DayAvg = ({ x, n, p }: { x: FillSum; n: number; p: number }) => (n || x.perN ? <TwoSums a={<Both n={num2(x.perN)} p={x.perP} />} b={<Both n={num(n)} p={p} />} /> : <Both n="0" p={0} />);
+const DayAvg = ({ x, n, p, bare }: { x: FillSum; n: number; p: number; /** 건수만 */ bare?: boolean }) => (!(n || x.perN) ? (bare ? <span className="text-[#A9BAC5]">0</span> : <Both n="0" p={0} />)
+  : bare ? <TwoSums a={num2(x.perN)} b={num(n)} /> : <TwoSums a={<Both n={num2(x.perN)} p={x.perP} />} b={<Both n={num(n)} p={p} />} />);
+/** 「업무자동화」 제목 줄: 3D와 TETRAX의 점수를 더해 여기에만 적는다. 건수는 아래 두 줄에 따로 나온다. */
+function AutoHead({ no, keys, view, single, people, th, td, rest }: { no?: string; keys: FillKey[]; view: { ordered: Member[]; per: Map<number, { points: Record<string, number>; avg: Partial<Record<FillKey, FillSum>> }>; config: Config }; single: boolean; people: (key: string) => number; th: string; td: string; rest: (id: number) => string }) {
+  const byAvg = !single && keys.some(k => view.config.roomFill[k]);
+  // 기간이면 큰 글씨는 하루 평균, 작은 글씨는 기간 합계다. 평균을 반영하지 않는 항목은 두 곳 모두 합계로 더한다.
+  const of = (id: number, k: FillKey) => { const p = view.per.get(id)!, sum = p.points[k] ?? 0; return { sum, day: byAvg ? p.avg[k]?.perP ?? sum : sum }; };
+  const cell = (day: number, sum: number) => { const a = <Points p={day} />; return byAvg && (day || sum) ? <TwoSums a={a} b={`${num(sum)}점`} /> : a; };
+  const add = (ids: number[], by: (k: FillKey) => number) => ids.reduce((o, id) => { for (const k of keys) { const v = of(id, k), n = by(k); o.sum += v.sum / n; o.day += v.day / n; } return o; }, { sum: 0, day: 0 });
+  const all = view.ordered.map(m => m.id), sum = add(all, () => 1), mean = add(all, people);
+  return (
+    <tr data-auto className="border-t border-[#E6ECF0] bg-[#F7FAFB]">
+      <th scope="row" className={th.replace("bg-white", "bg-[#F7FAFB]")}><span className="mr-2 inline-block w-5 text-right text-sm text-[#7C93A2]">{no}</span><span className="inline-block align-middle font-semibold leading-tight">업무자동화<span className="block text-[12px] font-normal text-[#5B7180]">{byAvg ? "점수는 하루 평균, 작은 글씨는 기간 합계" : `점수는 ${keys.length > 1 ? "두 항목을 더한 값" : "아래 항목의 값"}`}</span></span></th>
+      {all.map(id => { const x = add([id], () => 1); return <td key={id} className={`${td} ${rest(id)}`}>{cell(x.day, x.sum)}</td>; })}
+      <td className={`${td} font-semibold`}>{cell(sum.day, sum.sum)}</td><td className="px-3 py-2 text-right tabular-nums">{cell(mean.day, mean.sum)}</td><td />
+    </tr>
+  );
+}
+const AUTO: string[] = ["d3", "tetrax"];
+const Points = ({ p }: { p: number }) => <span className={`whitespace-nowrap ${p < 0 ? "text-[#B3261E]" : p ? SCORE : "text-[#A9BAC5]"}`}>({num(p)}점)</span>;
 
 /** 적용인원 한 칸. 비우면 처음 수(표에 나온 사람 수나 맨 위에 정한 수)로 돌아간다. */
 function CountInput({ name, value, fallback, onSave }: { name: string; value?: number; fallback: number; onSave: (v: string) => void }) {
@@ -494,7 +527,7 @@ function ItemDetail({ member, itemKey, label, config, canEdit, days, single, onS
 function clearItem(e: EndReport, key: string): EndReport {
   const x = { ...e, custom: { ...e.custom } };
   if (key === "am830") x.am830 = "";
-  else if (key === "d3" || key === "tetrax") x[key] = 0;
+  else if (key === "d3" || key === "tetrax" || key === "farmer") x[key] = 0;
   else if (key === "praise") x.feedback = e.feedback.filter(f => f.kind !== "칭찬");
   else if (key === "complaint") x.feedback = e.feedback.filter(f => f.kind !== "불만");
   else if (key === "incident") x.incidents = [];
@@ -570,7 +603,7 @@ function DayItem({ member, itemKey, config, canEdit, date, day, kind, onSaved, s
       <AskDelete value={drop}><fieldset disabled={!canEdit || busy}>
         {kind === "start"
           ? <ScheduleEditor value={start} onChange={change} config={config} />
-          : <EndReportForm value={end} onChange={change} config={config} only={itemKey === ALL ? undefined : itemKey} />}
+          : <EndReportForm value={end} onChange={change} config={config} start={start} only={itemKey === ALL ? undefined : itemKey} />}
       </fieldset></AskDelete>
       {itemKey === "activity" && <ActivityDecision key={`${day.mark?.state}|${day.mark?.points}`} end={day.end} mark={day.mark} memberId={member.id} date={date} leader={leader} unsaved={dirty} onSaved={onSaved} />}
       {canEdit && (
