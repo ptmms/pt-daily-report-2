@@ -6,12 +6,14 @@ import MenuColor, { menuInk } from "./components/MenuColor";
 import LeaderNews from "./components/LeaderNews";
 import NewYear from "./components/NewYear";
 import SaturdayAlert from "./components/SaturdayAlert";
+import UpdateNews from "./components/UpdateNews";
 import { content } from "./content";
 import { BASE_VIEWS, GRANTS, MENU_LABEL, type Menu, type View, PART_COLOR } from "./domain";
 import { arrowNav } from "./lib/arrowNav";
 import { sweepKeep } from "./lib/draft";
 import { moveTo, useDragOrder } from "./lib/dragOrder";
 import { SessionProvider, useSession } from "./lib/session";
+import { useStale } from "./lib/update";
 
 export default function App() {
   useEffect(() => {
@@ -22,6 +24,7 @@ export default function App() {
   return (
     <SessionProvider>
       <Shell />
+      <UpdateNews />
       <ScrollRestoration />
     </SessionProvider>
   );
@@ -37,6 +40,8 @@ const guard = (p: string): Menu | undefined => (Object.keys(PATH) as Menu[]).fil
 function MenuBar({ allowed }: { allowed: (k: Menu) => boolean }) {
   const { menu, menuColors, saveMenu, saveMenuColor, grants } = useSession(), given = (k: Menu) => GRANTS.filter(g => g.menu === k && grants.includes(g.key)).map(g => g.label);
   const { order, movingKey, box, bind } = useDragOrder(menu, saveMenu);
+  // 새 버전으로 바뀐 뒤 메뉴를 옮기면 예전 화면에 새 파일이 섞이지 않게 통째로 다시 연다.
+  const stale = useStale();
   const [paint, setPaint] = useState<{ k: Menu; left: number; top: number } | null>(null);
   const paintAt = (k: Menu, el: Element) => { const r = el.getBoundingClientRect(); setPaint({ k, left: r.left, top: r.bottom + 6 }); };
   const closePaint = useCallback(() => setPaint(null), []);
@@ -44,7 +49,7 @@ function MenuBar({ allowed }: { allowed: (k: Menu) => boolean }) {
   return (
     <nav {...box} className="flex flex-wrap gap-x-[22px] gap-y-0.5 rounded-lg max-[1860px]:gap-x-[14px] max-[1560px]:gap-x-[10px] bg-[#EFF5FA] px-1 py-[3px]" aria-label="메뉴">
       {order.map((k, i) => (
-        <NavLink key={k} to={PATH[k]} end={k === "admin"} title={!allowed(k) ? NO_ACCESS : given(k).length ? `권한자: ${given(k).join(", ")}\n${tip}` : tip} draggable={false}
+        <NavLink key={k} to={PATH[k]} reloadDocument={stale} end={k === "admin"} title={!allowed(k) ? NO_ACCESS : given(k).length ? `권한자: ${given(k).join(", ")}\n${tip}` : tip} draggable={false}
           className={s => `relative touch-none select-none ${link(s)} ${allowed(k) || s.isActive ? "" : "opacity-55"} ${movingKey === k ? "cursor-grabbing opacity-60 outline-2 outline-dashed outline-[#0E6B78]" : ""}`}
           style={s => { const c = menuColors[k]; return c ? { color: menuInk(c), fontWeight: 700, ...(s.isActive ? { background: "#fff", boxShadow: "0 0 0 2px #10263A" } : {}) } : undefined; }}
           {...bind(k)} onDoubleClick={e => { e.preventDefault(); paintAt(k, e.currentTarget); }}

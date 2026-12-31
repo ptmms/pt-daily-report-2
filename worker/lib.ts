@@ -3,7 +3,7 @@ import type { Context, MiddlewareHandler } from "hono";
 import type { View } from "../src/domain";
 
 /** SMS_API_URL 은 시험할 때만 쓴다(문자를 진짜로 보내지 않는 가짜 서버 주소, .dev.vars). BACKUP_KEY 는 scripts/dev.mjs 가 켤 때마다 새로 만든다. */
-export type Bindings = { DB: D1Database; ASSETS: Fetcher; ADMIN_TOKEN?: string; SMS_API_URL?: string; BACKUP_KEY?: string };
+export type Bindings = { DB: D1Database; ASSETS: Fetcher; ADMIN_TOKEN?: string; SMS_API_URL?: string; BACKUP_KEY?: string; /** 프로그램 버전 표식(scripts/version.mjs) */ APP_VERSION?: string };
 export type Me = { id: number; name: string; part: string; role: string; must_change: number };
 export type Env = { Bindings: Bindings; Variables: { me: Me; admin: boolean; leader: boolean; views: View[] } };
 

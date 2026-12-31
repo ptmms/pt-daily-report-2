@@ -36,13 +36,27 @@ const Both = ({ n, p, zero = true }: { n: React.ReactNode; p: number; /** 둘 �
   <span className={`whitespace-nowrap ${zero && !p && (n === 0 || n === "0") ? "text-[#A9BAC5]" : ""}`}>{n} <span className={`text-[13px] font-normal ${p < 0 ? "text-[#B3261E]" : p ? SCORE : "text-[#A9BAC5]"}`}>({num(p)}점)</span></span>
 );
 /** 하루를 볼 때 보고 보내지 않음 줄의 상태. 9시와 18시를 기다리지 않고 보내는 대로 「보냄」이 된다. 점수는 정한 시각에 붙는다. */
-function SentMark({ sent, late, over, off }: { sent: boolean; late: boolean; over: boolean; off: boolean }) {
+function SentMark({ sent, late, over, off, big }: { sent: boolean; late?: boolean; over?: boolean; off?: boolean; /** 숫자 0 대신 그 자리에 놓을 때 */ big?: boolean }) {
   const [t, cls] = sent ? (late ? ["늦게 보냄", "bg-[#FFE9C7] text-[#7A5200]"] : ["보냄", "bg-[#CDEBD8] text-[#0B5A3C]"]) : off ? ["", ""] : over ? ["안 보냄", "bg-[#F9DEDA] text-[#9A2B22]"] : ["아직", "bg-white text-[#6B8392]"];
-  return t ? <span data-sent={t} className={`mt-0.5 ml-auto block w-fit whitespace-nowrap rounded px-1 text-[12px] font-semibold leading-[17px] ${cls}`}>{t}</span> : null;
+  return t ? <span data-sent={t} className={`ml-auto block w-fit whitespace-nowrap rounded font-semibold ${big ? "px-1.5 text-[13px] leading-6" : "mt-0.5 px-1 text-[12px] leading-[17px]"} ${cls}`}>{t}</span> : null;
 }
+/** 「미실시 없음」 줄의 값: 없으면 「없음」, 있으면 미실시 환자 수. 마감 보고를 안 냈거나 이 항목이 없는 치료실이면 「—」. */
+const NoMissed = ({ none, n }: { none: boolean; n: number }) => none ? <span data-none className="whitespace-nowrap font-semibold text-[#0B5A3C]">없음</span> : n ? <span className="whitespace-nowrap">{num(n)}명</span> : <span className="text-[#A9BAC5]">—</span>;
+/** 0과 1 대신 글자(children)로 보이는 칸. 팀장이 누르면 숫자 칸이 나와 직접 정할 수 있다. */
+function DutyEdit({ label, title, value, auto, onSave, children }: { label: string; title: string; /** 팀장이 정한 값 */ value?: number; auto: number; onSave: (v: string) => void; children: React.ReactNode }) {
+  const [on, setOn] = useState(false);
+  if (!on) return <button type="button" data-xl="keep" aria-label={`${label} 고치기`} title={title} onClick={() => setOn(true)} className={`ml-auto block min-h-7 min-w-7 rounded px-0.5 text-right hover:bg-[#D3E8EC] ${value === undefined ? "" : "underline decoration-[#0E6B78] decoration-dotted underline-offset-4"}`}>{children}</button>;
+  return <span className="flex justify-end"><DutyInput label={label} title={title} value={value} auto={auto} focus onSave={v => { setOn(false); if (v !== String(value ?? "")) onSave(v); }} /></span>;
+}
+/** 팀장이 0이나 1을 적는 칸. 비우면 저절로 센 값으로 돌아간다. */
+const DutyInput = ({ label, title, value, auto, sent = true, focus, onSave }: { label: string; title: string; value?: number; auto: number; sent?: boolean; focus?: boolean; onSave: (v: string) => void }) => (
+  <input aria-label={label} title={title} inputMode="numeric" autoFocus={focus} defaultValue={value ?? ""} placeholder={String(auto)} maxLength={1}
+    onChange={e => { e.target.value = e.target.value.replace(/[^01]/g, ""); }} onBlur={e => onSave(e.target.value)} onKeyDown={e => { if (e.key === "Escape") e.currentTarget.value = String(value ?? ""); if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur(); }}
+    className={`h-7 w-7 rounded border border-[#C9D6DE] bg-white px-1 text-center tabular-nums outline-none focus:border-[#0E6B78] [&:not(:placeholder-shown)]:border-[#0E6B78] [&:not(:placeholder-shown)]:bg-[#E3F3F5] ${sent ? "placeholder:text-[#10263A]!" : "placeholder:text-[#A9BAC5]!"}`} />
+);
 /** 「보고 보내지 않음·미실시 없음」 줄의 값. 보고를 보낸 사람은 위 항목들과 같은 보통 글씨, 아직 안 보낸 사람은 옅은 글씨로 적는다. */
-const DutyValue = ({ n, p, sent, only, bare }: { n: number; p: number; sent: boolean; /** 점수만 */ only?: boolean; /** 건수만 */ bare?: boolean }) => (
-  <span className={`whitespace-nowrap font-normal ${sent ? "" : "text-[#A9BAC5]"}`}>{!only && <>{num(n)} </>}{!bare && <span className={`text-[13px] ${p < 0 ? "text-[#B3261E]" : !sent ? "" : p ? SCORE : "text-[#0B5862]"}`}>({num(p)}점)</span>}</span>
+const DutyValue = ({ n, p, sent, only }: { n: number; p: number; sent: boolean; /** 점수만 */ only?: boolean; }) => (
+  <span className={`whitespace-nowrap font-normal ${sent ? "" : "text-[#A9BAC5]"}`}>{!only && <>{num(n)} </>}<span className={`text-[13px] ${p < 0 ? "text-[#B3261E]" : !sent ? "" : p ? SCORE : "text-[#0B5862]"}`}>({num(p)}점)</span></span>
 );
 const waiting = (d?: Day) => { const b = d?.end ? activityBasis(d.end) : ""; return !!b && d!.mark?.basis !== b; };
 
@@ -285,23 +299,21 @@ function Board({ fixed, onCum }: { fixed?: { from: string; to: string }; onCum: 
                   <tr key={k} className={`border-t border-[#D5E0E7] ${DUTY_BG}`}>
                     <th scope="row" className={th.replace("bg-white", DUTY_BG)}><span className="mr-2 inline-block w-5" /><span className="inline-block align-middle leading-tight">{DUTY_LABEL[k]}<span className="block text-[12px] font-normal text-[#5B7180]">{k === "noMissed" ? (moved ? `점수는 아래 「${itemLabel(view.config, "missed")}」에 들어가요` : "마감 보고를 보내면 바로 세요") : single ? <>보냄 <b className="font-semibold text-[#0B6B4F]">{view.ordered.filter(m => view.per.get(m.id)![k === "noStart" ? "started" : "ended"]).length}</b>/{view.due(k === "noStart" ? "started" : "ended")}명 · 보내면 바로 바뀌어요</> : "옅은 글씨는 안 보낸 사람"}</span></span></th>
                     {view.ordered.map(m => { const p = view.per.get(m.id)!; const sent = k === "noStart" ? p.started : p.ended, tip = `${k === "noStart" ? "시작 전 보고" : "마감 보고"} ${!sent ? "안 보냄" : single ? "보냄" : `${sent}일 보냄`}`;
-                      if (!single) return <td key={m.id} className={`${td} ${rest(m.id)}`} title={tip}>{byDay(m, DUTY_LABEL[k], <DutyValue n={p.duty[k]} p={p.points[k] ?? 0} sent={!!sent} bare={moved} />)}</td>;
-                      const day = p.days[0].day, state = k === "noMissed" ? null : <SentMark sent={!!sent} late={!!day.late?.[k === "noStart" ? "start" : "end"]} over={!!day.expected?.[k === "noStart" ? "start" : "end"]} off={view.off.has(m.id)} />;
-                      if (!leader) return <td key={m.id} className={`${td} ${rest(m.id)}`} title={tip}><DutyValue n={p.duty[k]} p={p.points[k] ?? 0} sent={!!sent} bare={moved} />{state}</td>;
-                      const v = day.board?.[dutyId(k)], auto = Number(autoDuties(day, view.config)[k]);
+                      const n = p.duty[k], pt = p.points[k] ?? 0, miss = k === "noMissed", missN = p.m.missed ?? 0;
+                      // 0이면 숫자 대신 보낸 상태나 미실시 환자 수를 적는다.
+                      if (!single) return <td key={m.id} className={`${td} ${rest(m.id)}`} title={miss && n ? `미실시가 없는 날 ${n}일` : tip}>{byDay(m, DUTY_LABEL[k], miss ? <><NoMissed none={!missN && n > 0} n={missN} />{!moved && <> <DutyValue only n={n} p={pt} sent={!!sent} /></>}</> : !n && sent ? <SentMark big sent /> : <DutyValue n={n} p={pt} sent={!!sent} />)}</td>;
+                      const day = p.days[0].day, side = k === "noStart" ? "start" : "end", v = day.board?.[dutyId(k)], auto = Number(autoDuties(day, view.config)[k]);
+                      const mark = (big: boolean) => <SentMark big={big} sent={!!sent} late={!!day.late?.[side]} over={!!day.expected?.[side]} off={view.off.has(m.id)} />;
+                      const word = miss ? <><NoMissed none={n > 0} n={missN} />{!moved && <> <DutyValue only n={n} p={pt} sent={!!sent} /></>}</> : n ? null : !sent && view.off.has(m.id) ? <span className="text-[#A9BAC5]">—</span> : mark(true);
+                      if (!leader) return <td key={m.id} className={`${td} ${rest(m.id)}`} title={tip}>{word ?? <><DutyValue n={n} p={pt} sent={!!sent} />{mark(false)}</>}</td>;
+                      const box = { label: `${m.name} ${DUTY_LABEL[k]}`, title: `${tip}. 저절로 센 값은 ${auto}이에요. 1은 있음, 0은 없음이고, 비우면 저절로 센 값으로 돌아가요`, value: v, auto };
                       return (
                         <td key={m.id} className={`border-l border-[#E6ECF0] px-2 py-1 ${rest(m.id)}`}>
-                          <span className="flex items-center justify-end gap-1">
-                          <input key={`${from}-${m.id}-${v ?? ""}`} aria-label={`${m.name} ${DUTY_LABEL[k]}`} title={`${tip}. 저절로 센 값은 ${auto}이에요. 1은 있음, 0은 없음이고, 비우면 저절로 센 값으로 돌아가요`} inputMode="numeric" defaultValue={v ?? ""} placeholder={String(auto)} maxLength={1}
-                            onChange={e => { e.target.value = e.target.value.replace(/\D/g, ""); }}
-                            onBlur={e => { if (e.target.value !== String(v ?? "")) saveBoard(m.id, dutyId(k), e.target.value); }}
-                            onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); }}
-                            className={`h-7 w-7 rounded border border-[#C9D6DE] bg-white px-1 text-center tabular-nums outline-none focus:border-[#0E6B78] [&:not(:placeholder-shown)]:border-[#0E6B78] [&:not(:placeholder-shown)]:bg-[#E3F3F5] ${sent ? "placeholder:text-[#10263A]!" : "placeholder:text-[#A9BAC5]!"}`} />
-                          {!moved && <DutyValue only n={p.duty[k]} p={p.points[k] ?? 0} sent={!!sent} />}</span>
-                          {state}
+                          {word ? <DutyEdit key={`${from}-${v ?? ""}`} {...box} title={`${box.title}. 누르면 고칠 수 있어요`} onSave={x => saveBoard(m.id, dutyId(k), x)}>{word}</DutyEdit>
+                            : <><span className="flex items-center justify-end gap-1"><DutyInput key={`${from}-${v ?? ""}`} {...box} sent={!!sent} onSave={x => { if (x !== String(v ?? "")) saveBoard(m.id, dutyId(k), x); }} /><DutyValue only n={n} p={pt} sent={!!sent} /></span>{mark(false)}</>}
                         </td>
                       ); })}
-                    <td className={`${td} font-semibold`}>{moved ? num(n) : <Both n={num(n)} p={q} />}</td><td className="px-2 py-2 text-right tabular-nums">{moved ? num(n / people(k)) : <Both n={num(n / people(k))} p={q / people(k)} />}</td>{countCell(k, DUTY_LABEL[k])}
+                    <td className={`${td} font-semibold`} title={k === "noMissed" ? `미실시가 없는 ${single ? "사람" : "날"} 수예요` : undefined}>{moved ? <span className="whitespace-nowrap">{n ? `없음 ${num(n)}${single ? "명" : "일"}` : "—"}</span> : <Both n={num(n)} p={q} />}</td><td className="px-2 py-2 text-right tabular-nums">{moved ? num(n / people(k)) : <Both n={num(n / people(k))} p={q / people(k)} />}</td>{countCell(k, DUTY_LABEL[k])}
                   </tr>
                 );
               })}

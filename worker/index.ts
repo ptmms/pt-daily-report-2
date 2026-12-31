@@ -83,7 +83,7 @@ async function keepConfig(db: D1Database) {
   ]);
 }
 
-app.get("/health", c => c.json({ ok: true }));
+app.get("/health", c => c.json({ ok: true, version: c.env.APP_VERSION || undefined }));
 // 「업무보고 접속.bat」이 쓰던 크롬에 탭으로 연 뒤, 화면이 정말 열렸는지 확인하는 번호표. 이 컴퓨터의 메모리에만 잠깐 둔다.
 const opened = new Set<string>();
 const ticket = (v: string | undefined) => (/^\d{1,12}$/.test(v ?? "") ? v! : "");

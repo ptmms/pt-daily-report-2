@@ -8,6 +8,7 @@ import { createServer } from "node:net";
 import { backupDaily } from "./backup.mjs";
 import { syncDefaults } from "./defaults.mjs";
 import { ensureInstalled } from "./install.mjs";
+import { appVersion } from "./version.mjs";
 
 if (!ensureInstalled()) process.exit(1);
 
@@ -23,7 +24,9 @@ const free = port => new Promise(ok => {
 const PORT = await free(8787) || await free(0) || 8787, API = `http://127.0.0.1:${PORT}`;
 if (PORT !== 8787) console.log(`8787 을 쓸 수 없어 ${PORT} 을 써요.`);
 // 병원에서 인터넷이 막혀 있으면 접속 위치를 물어보느라 켤 때마다 늦어진다. 쓰지 않는 정보라 묻지 않는다.
-const env = { ...process.env, PT_API_PORT: String(PORT), CLOUDFLARE_CF_FETCH_ENABLED: "false", WRANGLER_SEND_METRICS: "false" };
+// 열려 있던 화면이 새 버전으로 바뀐 것을 알게 하는 표식
+const VERSION = appVersion();
+const env = { ...process.env, VITE_PT_VERSION: VERSION, PT_API_PORT: String(PORT), CLOUDFLARE_CF_FETCH_ENABLED: "false", WRANGLER_SEND_METRICS: "false" };
 const procs = new Set();
 let stopping = false;
 const run = (args, stdin = "inherit") => {
@@ -64,7 +67,7 @@ let again = null;
 void (async () => {
   if (!await init() && !stopping && !await init()) console.error("표를 확인하지 못했지만 서버는 켜요.");
   // wrangler 가 키보드를 잡으면 Ctrl+C 가 wrangler 만 끄고 나머지는 켜진 채 남으므로 키보드를 주지 않는다.
-  if (!stopping) again = keep("기록 서버(wrangler)", ["node_modules/wrangler/bin/wrangler.js", "dev", "--ip", "0.0.0.0", "--port", String(PORT), "--var", `BACKUP_KEY:${KEY}`], "ignore");
+  if (!stopping) again = keep("기록 서버(wrangler)", ["node_modules/wrangler/bin/wrangler.js", "dev", "--ip", "0.0.0.0", "--port", String(PORT), "--var", `BACKUP_KEY:${KEY}`, "--var", `APP_VERSION:${VERSION}`], "ignore");
 })();
 // 켜져 있는데 대답이 없는 서버도 다시 켠다. 오류라도 대답하면 살아 있는 것이다.
 let silent = 0;
