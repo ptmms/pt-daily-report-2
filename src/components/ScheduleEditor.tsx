@@ -23,7 +23,8 @@ export type PinState = { days: number[]; daily: boolean };
 /** 고정: 고른 요일마다나 매일 저절로 들어갈 환자. dow 는 보고 있는 날의 요일. removed 는 환자의 줄을 지웠을 때 부른다(고정도 함께 끝난다). */
 type Pin = { locked: boolean; dow: number; of: (t: string, name: string) => PinState; set: (t: string, p: Patient, to: PinState) => void; rename: (t: string, was: string, name: string) => void; removed: (t: string, name: string) => void };
 /** 요일 메뉴에 늘어놓는 순서 */
-const DAYS = [1, 2, 3, 4, 5, 6, 0];
+/** 고를 수 있는 요일. 일요일은 진료가 없어 뺐다. 예전에 일요일로 고정한 것은 이름에만 보이고, 고정을 고치면 빠진다 */
+const DAYS = [1, 2, 3, 4, 5, 6], SUN = 0;
 type Spot = { t: string; i: number };
 type Drag = Spot & { name: string; x: number; y: number; over: Spot | null };
 
@@ -99,7 +100,7 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
     document.addEventListener("pointerdown", out); document.addEventListener("focusin", out); document.addEventListener("keydown", esc); window.addEventListener("scroll", off, true); window.addEventListener("resize", off);
     return () => { document.removeEventListener("pointerdown", out); document.removeEventListener("focusin", out); document.removeEventListener("keydown", esc); window.removeEventListener("scroll", off, true); window.removeEventListener("resize", off); };
   }, [days]);
-  const DAYS_W = 262;
+  const DAYS_W = 230;
   const openDays = (t: string, i: number, cell: HTMLElement) => {
     const r = cell.getBoundingClientRect();
     daysFrom.current = cell.querySelector("button");
@@ -112,13 +113,13 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
     if (now.days.length && (open || now.days.includes(pin!.dow))) { pin!.set(t, p, { days: [], daily: false }); setDays(null); return; }
     const type = isCpt(p.name) ? p.type : "외래";
     if (type !== p.type) pickType(t, i, type);
-    pin!.set(t, { ...p, type }, { days: [...now.days, pin!.dow], daily: false });
+    pin!.set(t, { ...p, type }, { days: [...now.days, pin!.dow].filter(d => d !== SUN), daily: false });
     openDays(t, i, cell);
   };
   const pickDay = (d: number) => {
     const p = days && listOf(days.t)[days.i];
     if (!days || !p) return;
-    const now = pin!.of(days.t, p.name).days, next = now.includes(d) ? now.filter(x => x !== d) : [...now, d];
+    const now = pin!.of(days.t, p.name).days.filter(x => x !== SUN), next = now.includes(d) ? now.filter(x => x !== d) : [...now, d];
     pin!.set(days.t, p, { days: next, daily: false });
     if (!next.length) { daysFrom.current?.focus(); setDays(null); }
   };
@@ -272,7 +273,7 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
               {/* 고정하지 않은 단추는 환자를 적기 전과 같은 옅은 모양이다. 커서를 대도 진해지지 않는다. */}
               {pin && (now => {
                 const week = !now.daily && now.days.length > 0, here = week && now.days.includes(pin.dow), off = disabled || pin.locked || !p.name.trim();
-                const text = now.daily ? "매일반복" : week ? `매주 ${DAYS.filter(d => now.days.includes(d)).map(d => WEEKDAYS[d]).join("·")}요일 반복` : "";
+                const text = now.daily ? "매일반복" : week ? `매주 ${[...DAYS, SUN].filter(d => now.days.includes(d)).map(d => WEEKDAYS[d]).join("·")}요일 반복` : "";
                 return (
                   <span className="flex w-[52px] shrink-0 items-center self-stretch">
                     <button type="button" data-nav aria-pressed={now.daily || here} disabled={off} onClick={e => pressPin(s.time, i, e.currentTarget.parentElement!)} title={text ? `${text}\n${HELP.pin}` : HELP.pin} aria-label={`${s.time} ${p.name || "환자"} 고정${text && ` (${text})`}`}
@@ -394,7 +395,7 @@ export default function ScheduleEditor({ value, onChange, config, onLoadPrevious
           <div ref={daysBox} role="group" aria-label={`${days.t} ${p?.name ?? ""} 반복할 요일`} style={{ left: days.left, top: days.top, width: DAYS_W }} className="fixed z-50 flex h-[38px] items-center gap-1 rounded-lg border border-[#B9AEE0] bg-white px-1.5 shadow-[0_10px_28px_rgb(16_38_58/0.22)]">
             <span className="shrink-0 text-[12px] font-semibold text-[#4B3A8C]">매주</span>
             {DAYS.map(d => <button key={d} type="button" data-nav aria-pressed={on.includes(d)} aria-label={`${WEEKDAYS[d]}요일`} onClick={() => pickDay(d)}
-              className={`h-7 min-w-0 flex-1 rounded border text-[13px] font-semibold ${on.includes(d) ? "border-[#5B4BA8] bg-[#5B4BA8] text-white" : `border-[#DDD7F0] bg-white hover:bg-[#EDE9FA] ${d === 0 ? "text-[#C0392B]" : d === 6 ? "text-[#2D5596]" : "text-[#3B5566]"}`}`}>{WEEKDAYS[d]}</button>)}
+              className={`h-7 min-w-0 flex-1 rounded border text-[13px] font-semibold ${on.includes(d) ? "border-[#5B4BA8] bg-[#5B4BA8] text-white" : `border-[#DDD7F0] bg-white hover:bg-[#EDE9FA] ${d === 6 ? "text-[#2D5596]" : "text-[#3B5566]"}`}`}>{WEEKDAYS[d]}</button>)}
           </div>
         );
       })()}

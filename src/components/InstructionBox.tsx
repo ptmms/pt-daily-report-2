@@ -52,14 +52,14 @@ export default function InstructionBox({ date, canReply }: { date: string; canRe
         {list?.length === 0 && <span className="text-[13px] font-normal">받은 지시사항이 없어요</span>}
       </h4>
       {has && (
-        <div className="grid max-h-[7.5rem] gap-1.5 overflow-y-auto p-1.5">
+        <div className="grid max-h-[19rem] gap-1.5 overflow-y-auto p-1.5">
           {list!.map(it => {
             const draft = drafts[it.id] ?? it.reply;
             const changed = draft.trim() !== it.reply;
             return (
-              <div key={it.id} className="grid items-start gap-x-3 gap-y-1 rounded-md bg-white px-2.5 py-1.5 shadow-[0_0_0_1px_#F5C2BD] sm:grid-cols-[minmax(0,1fr)_minmax(14rem,1fr)]">
+              <div key={it.id} className="grid grid-cols-[minmax(0,1fr)] gap-y-1.5 rounded-md bg-white px-3 py-2 shadow-[0_0_0_1px_#F5C2BD]">
                 <div className="min-w-0">
-                  <p className="whitespace-pre-wrap text-[16px] font-bold leading-snug text-[#C5221F] [word-break:keep-all]">{it.text}</p>
+                  <p className="whitespace-pre-wrap text-[17px] font-bold leading-normal text-[#C5221F] [word-break:keep-all]">{it.text}</p>
                   <p className="text-[12px] text-[#9A6B66]">
                     {it.sent_by} · {timeKo(it.sent_at)}
                     <span aria-live="polite" className={`ml-2 ${msg[it.id]?.error ? "text-[#A42A22]" : "text-[#0B6B4F]"}`}>
@@ -67,13 +67,13 @@ export default function InstructionBox({ date, canReply }: { date: string; canRe
                     </span>
                   </p>
                 </div>
-                <div className="flex items-start gap-1.5">
-                  <textarea rows={1} data-reply={it.id} value={draft} disabled={!canReply} aria-label="회신" placeholder="회신 내용을 적어 주세요"
+                <div className="grid gap-1.5">
+                  <textarea rows={2} data-reply={it.id} value={draft} disabled={!canReply} aria-label="회신" placeholder="회신 내용을 적어 주세요"
                     onChange={e => setDrafts(d => ({ ...d, [it.id]: e.target.value }))}
-                    className="min-w-0 flex-1 resize-y rounded-md border border-[#C9D6DE] bg-[#F7FBFC] px-2 py-1 text-[14px] text-[#10263A] outline-none focus:border-[#0E6B78] focus:bg-white" />
+                    className="w-full resize-y rounded-md border border-[#C9D6DE] bg-[#F7FBFC] px-2.5 py-1.5 text-[15px] text-[#10263A] outline-none focus:border-[#0E6B78] focus:bg-white" />
                   {canReply && (
                     <button type="button" onClick={() => save(it)} disabled={busy === it.id || !changed}
-                      className="shrink-0 rounded-md bg-[#0E6B78] px-3 py-1 text-[14px] font-semibold text-white hover:bg-[#0B5862] disabled:opacity-40">
+                      className="justify-self-end rounded-md bg-[#0E6B78] px-5 py-1.5 text-[14px] font-semibold text-white hover:bg-[#0B5862] disabled:opacity-40">
                       {busy === it.id ? "보내는 중…" : "회신 보내기"}
                     </button>
                   )}

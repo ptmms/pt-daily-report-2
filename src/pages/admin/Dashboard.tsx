@@ -349,10 +349,11 @@ function Board({ fixed, onCum }: { fixed?: { from: string; to: string }; onCum: 
                         // 이 치료실에서 감춘 항목이고 적힌 것도 없으면 0 대신 빈 표시
                         if (!vals[i] && !pts[i] && isHidden(view.config, r.key, m.part)) shown = <span className="text-[#C2CFD7]" title="이 치료실의 보고에는 없는 항목이에요">—</span>;
                         const on = openHere?.id === m.id;
+                        const onDuty = r.key === "lunch" && !!d?.end && lunchOnDuty(normalizeEnd(d.end));
                         return (
                           <td key={m.id} className={`border-l border-[#E6ECF0] p-0 ${rest(m.id)}`}>
                             <button type="button" aria-expanded={on} title={avgs[i] ? `일한 날 ${avgs[i]!.days}일의 하루 평균이에요${avgs[i]!.offN ? ". 기간 합계에는 휴가인 날을 이 평균으로 채웠어요" : ""}` : filled ? edited ? "평균 대신 고친 값이에요" : r.key === "lunch" && !view.per.get(m.id)!.days.some(x => x.day.end && lunchOnDuty(normalizeEnd(x.day.end))) ? "당일근무가 아니어서 그날의 평균을 받았어요" : r.key === "lunch" || isDoer(view.config, r.key as FillKey, m) ? "그날의 평균보다 적어서 평균까지 올렸어요" : "이 항목을 맡지 않아서 그날의 평균을 받았어요" : r.key === "activity" ? "수락한 점수는 아래 근태확인에 들어가요" : undefined} onClick={() => show(on ? null : { key: r.key, memberId: m.id })}
-                              className={`block w-full px-2 py-1.5 text-right tabular-nums ${on ? "bg-[#0E6B78] font-semibold text-white [&_span]:text-white" : "hover:bg-[#D3E8EC]"}`}>{filled && single && <span className="mr-1 rounded bg-[#E9E3F5] px-1 text-[11px] font-semibold text-[#5B3F8C]">{edited ? "고침" : "평균"}</span>}{shown}</button>
+                              className={`block w-full px-2 py-1.5 text-right tabular-nums ${on ? "bg-[#0E6B78] font-semibold text-white [&_span]:text-white" : "hover:bg-[#D3E8EC]"}`}>{single && (filled || onDuty) && <span className="mr-1 inline-flex flex-col gap-0.5 align-middle text-center text-[11px] font-semibold leading-4">{onDuty && <span data-duty title="마감 보고에서 당일근무를 골랐어요" className="rounded bg-[#DDF0E3] px-1 text-[#1F6B3C]">근무</span>}{filled && <span className="rounded bg-[#E9E3F5] px-1 text-[#5B3F8C]">{edited ? "고침" : "평균"}</span>}</span>}{shown}</button>
                           </td>
                         );
                       })}

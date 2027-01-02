@@ -124,12 +124,14 @@ export default function Journal() {
   // 항목(이름·색·줄·순서)을 바꾸면 바로 저장한다. 실패하면 되돌린다.
   const saveItems = (next: JournalItem[]) => saveSet({ journalItems: next }, { items: next });
   const saveEmojis = (next: string[]) => saveSet({ journalEmojis: next }, { emojis: next });
+  // 잇달아 옮길 때 앞의 저장이 늦게 끝나도 뒤에 옮긴 것을 되돌리지 않는다.
+  const saving = useRef(0);
   function saveSet(patch: Partial<typeof config>, json: object) {
-    const before = config;
+    const before = config, turn = ++saving.current;
     setConfig({ ...config, ...patch });
     setMsg({});
-    api<{ config: typeof config }>("/api/admin/journal-items", { method: "PUT", json }).then(r => setConfig(r.config))
-      .catch(e => { setConfig(before); setMsg({ error: (e as Error).message }); });
+    api<{ config: typeof config }>("/api/admin/journal-items", { method: "PUT", json }).then(r => { if (turn === saving.current) setConfig(r.config); })
+      .catch(e => { if (turn === saving.current) setConfig(before); setMsg({ error: (e as Error).message }); });
   }
   const rows = useMemo(() => {
     const out: string[][] = [];
@@ -282,25 +284,25 @@ export default function Journal() {
   const saved = async () => { setGoalsKey(k => k + 1); try { setEntries(await load()); await syncStamp(); } catch (e) { setMsg({ error: (e as Error).message }); } };
 
   return (
-    <main className="mx-auto max-w-[1600px] px-4 py-3 sm:px-6">
-      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-0.5">
-      <h1 className="text-[22px] font-bold leading-tight tracking-[-0.02em]">팀장일지</h1>
-      <p className="text-[14px] text-[#5B7180]">{leader ? "날짜를 누르거나 끌고(떨어진 날은 Ctrl) 항목을 골라 적어요. 팀장과 보기 권한을 준 사람만 볼 수 있어요. 항목을 두 번 누르면 이름과 색을 바꿔요." : "날짜를 누르면 그날 일지가 보여요. 읽기만 할 수 있어요."}</p>
-      <ExcelBar className="ml-auto self-center" down={down} up={leader ? up : undefined} blank={leader ? blankFile : undefined} onSaved={saved} side={<select aria-label="엑셀에 담을 기간" value={xlSpan} onChange={e => setXlSpan(e.target.value as "month" | "year")} className={`${inputCls} h-9 py-1 text-[14px]`}><option value="month">{Number(month.slice(5))}월</option><option value="year">{year}년 전체</option></select>} />
+    <main className="mx-auto max-w-[1600px] px-4 pb-2 pt-1.5 sm:px-6">
+      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-0.5 md:flex-nowrap">
+      <h1 className="shrink-0 text-[22px] font-bold leading-tight tracking-[-0.02em]">팀장일지</h1>
+      <p title={leader ? "날짜를 누르거나 끌고(떨어진 날은 Ctrl) 항목을 골라 적어요. 팀장과 보기 권한을 준 사람만 볼 수 있어요. 항목을 두 번 누르면 이름과 색을 바꿔요." : undefined} className="min-w-0 text-[14px] text-[#5B7180] md:truncate">{leader ? "날짜를 누르거나 끌고(떨어진 날은 Ctrl) 항목을 골라 적어요. 팀장과 보기 권한을 준 사람만 볼 수 있어요. 항목을 두 번 누르면 이름과 색을 바꿔요." : "날짜를 누르면 그날 일지가 보여요. 읽기만 할 수 있어요."}</p>
+      <ExcelBar className="ml-auto shrink-0 self-center" down={down} up={leader ? up : undefined} blank={leader ? blankFile : undefined} onSaved={saved} side={<select aria-label="엑셀에 담을 기간" value={xlSpan} onChange={e => setXlSpan(e.target.value as "month" | "year")} className={`${inputCls} h-8 py-0.5 text-[14px]`}><option value="month">{Number(month.slice(5))}월</option><option value="year">{year}년 전체</option></select>} />
       </div>
       {notice && <p role="status" className="mt-2 rounded-md bg-[#E3F0F2] px-3 py-1.5 text-[14px] text-[#0B4F59]">{notice}</p>}
 
-      <div className="mt-2">
+      <div className="mt-1">
         <MonthGoals month={month} canEdit={leader} reloadKey={goalsKey} onSaved={syncStamp} />
       </div>
 
-      <div ref={split} style={{ "--cal": `${width}%` } as React.CSSProperties} className={`mt-2.5 grid items-start gap-4 ${width ? "xl:grid-cols-[minmax(28rem,var(--cal))_minmax(24rem,1fr)]" : "xl:grid-cols-[minmax(0,1fr)_36rem]"}`}>
+      <div ref={split} style={{ "--cal": `${width}%` } as React.CSSProperties} className={`mt-1.5 grid items-start gap-4 ${width ? "xl:grid-cols-[minmax(28rem,var(--cal))_minmax(24rem,1fr)]" : "xl:grid-cols-[minmax(0,1fr)_36rem]"}`}>
         <div className="relative min-w-0">
         <div role="separator" aria-orientation="vertical" aria-label="달력 너비" aria-valuemin={30} aria-valuemax={75} aria-valuenow={width || 62} tabIndex={0} title="끌어서 달력 너비를 바꿔요. 두 번 누르면 처음 너비로 돌아가요"
           onPointerDown={resize} onDoubleClick={() => { setWide(null); saveJournalWidth(0); }}
           onKeyDown={e => { const d = e.key === "ArrowLeft" ? -2 : e.key === "ArrowRight" ? 2 : 0; if (d) { e.preventDefault(); saveJournalWidth(Math.min(75, Math.max(30, (width || 62) + d))); } }}
           className="group absolute inset-y-0 -right-4 z-10 hidden w-4 cursor-col-resize touch-none place-items-center xl:grid"><span className={`h-16 w-1.5 rounded-full ${wide ? "bg-[#0E6B78]" : "bg-[#B4C4CE] group-hover:bg-[#0E6B78]"}`} /></div>
-        <Calendar month={month} onMonth={setMonth} today={today} ranges={ranges} onSelect={pick} onRange={onRange} onMove={leader ? move : undefined} holiday={holidayOf}
+        <Calendar tight month={month} onMonth={setMonth} today={today} ranges={ranges} onSelect={pick} onRange={onRange} onMove={leader ? move : undefined} holiday={holidayOf}
           extra={shownOnly.length ? <span className="font-semibold text-[#0B4F59]">{shownOnly.map(nameOf).join(", ")}만 보는 중</span> : null}>
           {d => {
             const l = on(d);

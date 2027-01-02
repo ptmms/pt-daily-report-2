@@ -80,28 +80,29 @@ export default function MonthGoals({ month, canEdit, reloadKey = 0, onSaved }: {
 
   const label = `${Number(month.slice(5))}월`;
   return (
-    <section aria-label={`${label} 중점사항`} className="grid gap-2 rounded-lg bg-white px-3 py-2.5 shadow-[0_0_0_1px_#DCE5EA]">
+    <section aria-label={`${label} 중점사항`} className="grid gap-1 rounded-lg bg-white px-3 py-1 shadow-[0_0_0_1px_#DCE5EA]">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <h2 className="text-[17px] font-bold tracking-[-0.01em]">월별 중점사항 <span className="ml-1 text-[15px] font-normal text-[#4C6373]">{label}</span></h2>
         {canEdit && <form onSubmit={add} className="contents">
           <input aria-label="중점사항 내용" placeholder="중점사항을 적어 주세요" value={text} onChange={e => setText(e.target.value)} maxLength={200}
-            className={`${inputCls} w-full py-1 text-[15px] sm:w-[30%]`} />
+            className={`${inputCls} w-full py-0.5 text-[15px] sm:w-[30%]`} />
           <label className="inline-flex items-center gap-1.5 text-[14px] text-[#3B5566]">
             <input type="checkbox" checked={yearly} onChange={e => setYearly(e.target.checked)} className="h-4 w-4 accent-[#0E6B78]" />매년 반복
           </label>
-          <button disabled={busy} className="rounded-md bg-[#0E6B78] px-4 py-1 text-[15px] font-semibold text-white disabled:opacity-50">확인</button>
+          <button disabled={busy} className="rounded-md bg-[#0E6B78] px-4 py-0.5 text-[15px] font-semibold text-white disabled:opacity-50">확인</button>
         </form>}
+        {goals && !goals.length && !msg.error && !msg.ok && <span className="text-[14px] text-[#7C93A2]">이 달에 적은 중점사항이 없어요.</span>}
         {msg.error ? <span role="alert" className="text-[14px] text-[#A42A22]">{msg.error}</span> : msg.ok ? <span role="status" className="text-[14px] text-[#0B6B4F]">{msg.ok}</span> : null}
       </div>
 
       {goals === null ? <p className="text-[14px] text-[#5B7180]">{msg.error ? "불러오지 못했어요." : "불러오는 중…"}</p>
-        : !goals.length ? <p className="text-[14px] text-[#7C93A2]">이 달에 적은 중점사항이 없어요.</p>
+        : !goals.length ? null
         : (
-          <ul ref={drag.box.ref} onClickCapture={drag.box.onClickCapture} className="grid max-h-[4.875rem] gap-1.5 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 [@media(max-height:760px)]:max-h-9">
+          <ul ref={drag.box.ref} onClickCapture={drag.box.onClickCapture} className="grid max-h-[4.25rem] gap-1 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 [@media(max-height:760px)]:max-h-8">
             {drag.order.flatMap(k => goals.find(g => String(g.id) === k) ?? []).map(g => {
               const done = g.state === "done", carried = g.state === "carried", key = String(g.id);
               if (editing?.id === g.id) return (
-                <li key={g.id} className="flex h-9 min-w-0 items-center rounded-md border border-[#0E6B78] bg-white px-1">
+                <li key={g.id} className="flex h-8 min-w-0 items-center rounded-md border border-[#0E6B78] bg-white px-1">
                   <input autoFocus aria-label="중점사항 고치기" title="Enter 저장, Esc 취소" value={editing.text} maxLength={200} onChange={e => setEditing({ ...editing, text: e.target.value })}
                     onBlur={() => rename(g)} onKeyDown={e => { if (e.key === "Escape") { skip.current = true; setEditing(null); } else if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); rename(g); } }}
                     className="h-7 w-full min-w-0 rounded px-1.5 text-[14px] outline-none" />
@@ -109,7 +110,7 @@ export default function MonthGoals({ month, canEdit, reloadKey = 0, onSaved }: {
               );
               return (
                 <li key={g.id} {...(canEdit ? drag.bind(key) : {})} onMouseEnter={e => peek(e.currentTarget, g.text)} onMouseLeave={() => setTip(null)}
-                  className={`flex h-9 min-w-0 items-center gap-1.5 rounded-md border px-2 border-[#C5DDE8] bg-[#EAF5FA] ${canEdit ? "cursor-grab select-none" : ""} ${drag.movingKey === key ? "opacity-60 outline-2 outline-dashed outline-[#0E6B78]" : ""}`}>
+                  className={`flex h-8 min-w-0 items-center gap-1.5 rounded-md border px-2 border-[#C5DDE8] bg-[#EAF5FA] ${canEdit ? "cursor-grab select-none" : ""} ${drag.movingKey === key ? "opacity-60 outline-2 outline-dashed outline-[#0E6B78]" : ""}`}>
                   <input type="checkbox" checked={done} disabled={!canEdit || busy || carried} onChange={() => toggleDone(g)} aria-label={`${g.text} 실행`} className="h-4 w-4 shrink-0 accent-[#0E6B78]" />
                   <span data-goal tabIndex={canEdit ? 0 : undefined} onDoubleClick={() => { if (canEdit) startEdit(g); }} onKeyDown={e => { if (canEdit && (e.key === "F2" || e.key === "Enter")) { e.preventDefault(); startEdit(g); } }}
                     onFocus={e => peek(e.currentTarget.closest("li")!, g.text)} onBlur={() => setTip(null)}

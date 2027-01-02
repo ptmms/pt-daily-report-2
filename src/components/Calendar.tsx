@@ -17,7 +17,7 @@ const MORE = 3;
  * 누르면 하루, 끌면 이어진 날, Ctrl 을 누른 채 누르거나 끌면 떨어진 날까지 더 고른다. 칸 안의 내용은 children 이 그린다.
  * 내용에 data-entry(id) 를 붙이면 끌어서 다른 날로 옮기고, Ctrl 을 누른 채 놓으면 복사한다(onMove).
  */
-export default function Calendar({ month, onMonth, today, ranges, onSelect, onRange, onMove, preview, holiday, children, extra }: {
+export default function Calendar({ month, onMonth, today, ranges, onSelect, onRange, onMove, preview, holiday, children, extra, tight }: {
   /** 지금 보고 있는 달. 스크롤하면 onMonth 로 알리고, 밖에서 바꾸면 그 달로 옮겨 간다. */
   month: string; onMonth: (m: string) => void; today: string;
   ranges: DateRange[]; onSelect: (ranges: DateRange[], date: string) => void;
@@ -29,6 +29,8 @@ export default function Calendar({ month, onMonth, today, ranges, onSelect, onRa
   /** 공휴일 이름. 있으면 날짜를 빨갛게 하고 옆에 이름을 적는다. */
   holiday?: (date: string) => string | undefined;
   children: (date: string) => ReactNode; extra?: ReactNode;
+  /** 둘레의 여백을 줄여 날짜 칸을 높인다(팀장일지) */
+  tight?: boolean;
 }) {
   const [span, setSpan] = useState(() => ({ a: addMonths(month, -2), b: addMonths(month, 3) }));
   const [live, setLive] = useState<DateRange[] | null>(null);
@@ -46,13 +48,13 @@ export default function Calendar({ month, onMonth, today, ranges, onSelect, onRa
   const [height, setHeight] = useState(480);
   useLayoutEffect(() => {
     // 달력 위에 무엇이 얼마나 있든, 달력 끝이 화면 아래 끝에 맞게 한다.
-    const measure = () => { if (box.current) setHeight(Math.round(Math.min(960, Math.max(380, window.innerHeight - box.current.getBoundingClientRect().top - window.scrollY - 16)))); };
+    const measure = () => { if (box.current) setHeight(Math.round(Math.min(tight ? 1200 : 960, Math.max(380, window.innerHeight - box.current.getBoundingClientRect().top - window.scrollY - (tight ? 12 : 16))))); };
     measure();
     const seen = new ResizeObserver(measure);
     seen.observe(document.body);
     window.addEventListener("resize", measure);
     return () => { seen.disconnect(); window.removeEventListener("resize", measure); };
-  }, []);
+  }, [tight]);
 
   // 화면, 달력, 날짜 칸이 따로 스크롤된다. 넘치는 칸 위에서는 칸만 움직이고, 끝에 닿아도 달력으로 넘기지 않는다.
   useEffect(() => {
@@ -199,8 +201,8 @@ export default function Calendar({ month, onMonth, today, ranges, onSelect, onRa
   const tip = onMove ? "빈 곳을 끌거나 Ctrl+누르기: 여러 날 · 내용 끌기: 옮기기 · Ctrl+내용 끌기: 복사" : "끌거나 Ctrl 을 누른 채 누르면 여러 날";
   const shown = live ?? ranges, thisMonth = today.slice(0, 7);
   return (
-    <section aria-label="달력" className="min-w-0 rounded-lg bg-white p-3 shadow-[0_0_0_1px_#DCE5EA] sm:p-3">
-      <div className="mb-2 flex flex-wrap items-center gap-2">
+    <section aria-label="달력" className={`min-w-0 rounded-lg bg-white shadow-[0_0_0_1px_#DCE5EA] ${tight ? "px-3 py-1" : "p-3"}`}>
+      <div className={`flex flex-wrap items-center gap-2 ${tight ? "mb-1 [&>button]:h-8" : "mb-2"}`}>
         <button type="button" aria-label="이전 달" onClick={() => goTo(shiftBase("month", `${month}-01`, -1).slice(0, 7))} className={nav}>‹</button>
         <h2 aria-live="polite" className="min-w-36 text-center text-[21px] font-bold tabular-nums tracking-[-0.02em]">{Number(month.slice(0, 4))}년 {Number(month.slice(5))}월</h2>
         <button type="button" aria-label="다음 달" onClick={() => goTo(shiftBase("month", `${month}-01`, 1).slice(0, 7))} className={nav}>›</button>
@@ -214,7 +216,7 @@ export default function Calendar({ month, onMonth, today, ranges, onSelect, onRa
             const far = gap(m, today);
             const tone = !far ? "bg-white" : far % 2 ? "bg-[#EDF2F9]" : "bg-[#F7F2E8]", hover = !far ? "hover:bg-[#F4F9FA]" : far % 2 ? "hover:bg-[#E3EBF5]" : "hover:bg-[#F1EADB]";
             return (
-              <div key={m} data-block={m} role="group" aria-label={`${Number(m.slice(0, 4))}년 ${Number(m.slice(5))}월`} style={{ height: height - 2 }} className="py-1">
+              <div key={m} data-block={m} role="group" aria-label={`${Number(m.slice(0, 4))}년 ${Number(m.slice(5))}월`} style={{ height: height - 2 }} className={tight ? "py-0.5" : "py-1"}>
                 <div className={`flex h-full flex-col overflow-hidden rounded-lg border shadow-[0_2px_6px_rgb(16_38_58/0.10)] ${tone} ${far ? "border-[#C3D0D8]" : "border-[#0E6B78]"}`}>
                   {/* 요일은 달마다의 제목 줄에 적어 그만큼 날짜 칸을 높인다. */}
                   <div title={far ? undefined : "이번 달"} className={`grid shrink-0 grid-cols-7 items-center ${far ? "bg-[#4C6373]" : "bg-[#0E6B78]"} text-white`}>
@@ -233,10 +235,10 @@ export default function Calendar({ month, onMonth, today, ranges, onSelect, onRa
                         return (
                           // 칸 전체를 눌러도 되고, 키보드로는 날짜 숫자 버튼을 쓴다.
                           <div key={d} data-date={d} onClick={e => onSelect(e.ctrlKey || e.metaKey ? toggleDay(ranges, d) : [{ start: d, end: d }], d)}
-                            className={`flex min-h-0 min-w-0 cursor-pointer flex-col gap-0.5 border-b border-r border-[#DFE7EC] p-1 ${land ? (drop.copy ? "bg-[#DDF3E3] shadow-[inset_0_0_0_2px_#2E9E5B]" : "bg-[#FFF0CC] shadow-[inset_0_0_0_2px_#D9962B]") : on ? "bg-[#D5ECEF] shadow-[inset_0_0_0_2px_#0E6B78]" : hover}`}>
+                            className={`flex min-h-0 min-w-0 cursor-pointer flex-col ${tight ? "gap-px" : "gap-0.5"} border-b border-r border-[#DFE7EC] ${tight ? "px-1 py-px" : "p-1"} ${land ? (drop.copy ? "bg-[#DDF3E3] shadow-[inset_0_0_0_2px_#2E9E5B]" : "bg-[#FFF0CC] shadow-[inset_0_0_0_2px_#D9962B]") : on ? "bg-[#D5ECEF] shadow-[inset_0_0_0_2px_#0E6B78]" : hover}`}>
                             <div className="flex min-w-0 shrink-0 items-center gap-1">
                             <button type="button" aria-label={`${Number(d.slice(5, 7))}월 ${Number(d.slice(8))}일 (${WEEKDAYS[i]})${off ? ` ${off}` : ""} 고르기`} aria-pressed={on} aria-current={now ? "date" : undefined}
-                              className={`grid h-6 min-w-6 shrink-0 place-items-center rounded-full px-1 text-[14px] font-semibold tabular-nums ${now ? "bg-[#0E6B78] text-white" : off ? dayColor(0) : dayColor(i)}`}>{Number(d.slice(8))}</button>
+                              className={`grid ${tight ? "h-[21px]" : "h-6"} min-w-6 shrink-0 place-items-center rounded-full px-1 text-[14px] font-semibold tabular-nums ${now ? "bg-[#0E6B78] text-white" : off ? dayColor(0) : dayColor(i)}`}>{Number(d.slice(8))}</button>
                             {off && <span title={off} className="truncate text-[12px] font-medium text-[#C0392B]">{off}</span>}
                             </div>
                             <div data-scroll className="min-h-0 flex-1 overflow-y-auto [scrollbar-width:thin]">{children(d)}</div>

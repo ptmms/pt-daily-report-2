@@ -64,37 +64,61 @@ export function useRowDrag<T extends string>(saved: T[][], onSave: (rows: T[][])
     if (e.button !== 0) return;
     stop.current?.();
     const x0 = e.clientX, y0 = e.clientY;
-    let now = saved, on = false, ghost: HTMLElement | null = null;
+    let now = saved, on = false, ghost: HTMLElement | null = null, x = x0, y = y0, frame = 0;
     const chip = e.currentTarget as HTMLElement;
     const put = (row: number, at: number) => {
       const next = now.map(r => r.filter(k => k !== key));
       next[row].splice(at, 0, key);
       if (JSON.stringify(next) !== JSON.stringify(now)) { now = next; setMoving({ key, rows: now }); }
     };
+    /** 줄을 꼭 집지 않아도 된다: 줄 사이나 맨 아래 바로 밑에 있으면 가장 가까운 줄로 본다. 상자 밖에 놓는 것이 따로 뜻이 있으면(onOut) 집은 줄만. */
+    const near = () => {
+      const b = box.current?.getBoundingClientRect();
+      if (onOut || !b || x < b.left - 24 || x > b.right + 24 || y < b.top - 24 || y > b.bottom + 48) return null;
+      let best: HTMLElement | null = null, d = Infinity;
+      for (const l of box.current!.querySelectorAll<HTMLElement>("[data-line]")) { const r = l.getBoundingClientRect(), g = y < r.top ? r.top - y : Math.max(0, y - r.bottom); if (g < d) { d = g; best = l; } }
+      return best;
+    };
+    // 새로 생긴 줄이 화면 밖에 있으면 위아래 끝으로 가져갈 때 화면이 따라 움직인다.
+    const tick = () => {
+      const v = y > window.innerHeight - 40 ? 10 : y < 88 ? -10 : 0;
+      if (v) { const was = window.scrollY; window.scrollBy(0, v); if (window.scrollY !== was) place(); }
+      frame = requestAnimationFrame(tick);
+    };
     const move = (ev: PointerEvent) => {
+      x = ev.clientX; y = ev.clientY;
       if (!on) {
-        if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < 8) return;
+        if (Math.hypot(x - x0, y - y0) < 8) return;
         on = true;
         if (now.length < max) now = [...now, []];
         setMoving({ key, rows: now });
+        frame = requestAnimationFrame(tick);
       }
+      place();
+    };
+    const place = () => {
       if (onOut) {
         // 상자 밖으로도 끌 수 있으면 손끝에 그림을 붙여 준다.
         if (!ghost) { ghost = document.createElement("div"); ghost.className = "drag-ghost"; ghost.append(chip.cloneNode(true)); document.body.append(ghost); }
-        ghost.style.transform = `translate(${ev.clientX + 10}px, ${ev.clientY + 8}px)`;
+        ghost.style.transform = `translate(${x + 10}px, ${y + 8}px)`;
       }
-      const el = document.elementFromPoint(ev.clientX, ev.clientY), line = el?.closest<HTMLElement>("[data-line]");
-      if (!line || !box.current?.contains(line)) return;
-      const row = Number(line.dataset.line), over = el!.closest<HTMLElement>("[data-chip]")?.dataset.chip as T | undefined;
+      const el = document.elementFromPoint(x, y), hit = el?.closest<HTMLElement>("[data-line]"), line = hit && box.current?.contains(hit) ? hit : near();
+      if (!line) return;
+      const row = Number(line.dataset.line), over = line === hit ? el!.closest<HTMLElement>("[data-chip]")?.dataset.chip as T | undefined : undefined;
       if (over === key) return;
       const rest = now[row].filter(k => k !== key);
-      if (!over) { if (!now[row].includes(key)) put(row, rest.length); return; }
+      if (!over) {
+        // 같은 줄에서도 마지막 버튼의 오른쪽 빈 곳으로 가져가면 맨 뒤로 간다.
+        const tail = [...line.querySelectorAll<HTMLElement>("[data-chip]")].at(-1)?.getBoundingClientRect();
+        if (!now[row].includes(key) || (tail && x > tail.right && y > tail.top)) put(row, rest.length);
+        return;
+      }
       // 폭이 다른 버튼끼리 떨리지 않게 가운데를 넘었을 때만 앞뒤를 바꾼다.
       const r = el!.closest("[data-chip]")!.getBoundingClientRect();
-      put(row, rest.indexOf(over) + (ev.clientX > r.left + r.width / 2 ? 1 : 0));
+      put(row, rest.indexOf(over) + (x > r.left + r.width / 2 ? 1 : 0));
     };
     const end = (keep: boolean, ev?: PointerEvent) => {
-      ghost?.remove();
+      ghost?.remove(); cancelAnimationFrame(frame);
       window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", cancel);
       stop.current = null; setMoving(null);
       if (!keep || !on) return;

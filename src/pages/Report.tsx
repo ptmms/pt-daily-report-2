@@ -499,7 +499,7 @@ export default function Report() {
           <p className="mt-1 text-[15px] text-[#5B7180]">{me.part} <b className="ml-0.5 text-[22.5px] font-bold leading-tight text-[#10263A]">{me.name}</b></p>
         </div>
         <div className="order-last w-full min-w-0 md:order-none md:w-auto md:flex-1">
-          <div className="md:ml-auto md:w-[70%]"><InstructionBox date={date} canReply={editable} /></div>
+          <InstructionBox date={date} canReply={editable} />
         </div>
         <div className="ml-auto flex items-center gap-1.5 text-sm font-medium text-[#3B5566] md:ml-0">
           <label htmlFor="report-date" className="mr-0.5">날짜</label>
