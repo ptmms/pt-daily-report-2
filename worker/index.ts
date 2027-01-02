@@ -1014,11 +1014,13 @@ app.put("/instructions/:id/reply", async c => {
 
 // --- 전체스케줄 ------------------------------------------------------------------------------
 // 하루치 시작 전 보고를 한꺼번에 본다. 일일 보고와 같은 reports 를 읽고 쓰므로 어느 쪽에서 고쳐도 서로 반영된다.
+/** 토요근무표의 근무자(휴가 메뉴). 여기에 없는 사람을 토요휴무로 본다(satRest). */
+const satDuties = (db: D1Database, from: string, to: string) => db.prepare("SELECT s.day, s.member_id FROM saturday_duty s JOIN members m ON m.id = s.member_id AND m.active = 1 WHERE s.day BETWEEN ? AND ?").bind(from, to);
 app.get("/schedule", async c => {
   const date = c.req.query("date");
   if (!c.get("views").includes("schedule")) return bad(c, "전체스케줄 보기 권한이 없어요", 403);
   if (!isDate(date)) return bad(c, "날짜를 골라 주세요");
-  const db = c.env.DB, cfg = await readConfig(db), [m, r, l, h, e, q, z, w, un, gm] = await db.batch([
+  const db = c.env.DB, cfg = await readConfig(db), [m, r, l, h, e, q, z, w, un, gm, sd] = await db.batch([
     db.prepare("SELECT id, name, part, role, sort FROM members WHERE active = 1 ORDER BY sort, id"),
     db.prepare("SELECT member_id, data, submitted_at, updated_at, edited_by FROM reports WHERE work_date = ? AND kind = 'start'").bind(date),
     db.prepare("SELECT id, member_id, start_date, end_date, updated_at FROM leaves WHERE start_date <= ? AND end_date >= ?").bind(date, date),
@@ -1029,6 +1031,7 @@ app.get("/schedule", async c => {
     db.prepare("SELECT value FROM app_config WHERE key = 'miss_all'"),
     db.prepare("SELECT label, undone FROM schedule_undo WHERE member_id = ? AND work_date = ? ORDER BY id").bind(c.get("me").id, date),
     db.prepare("SELECT member_id, data FROM gear_moves WHERE work_date = ?").bind(date),
+    satDuties(db, date, date),
   ]);
   const acts = un.results as { label: string; undone: number }[], undo = acts.filter(x => !x.undone).at(-1)?.label ?? "", redo = acts.find(x => x.undone)?.label ?? "";
   // 「미실시 팀장만 보기」. 처음에는 켜져 있고, 팀장이 끄면(miss_all = 1) 모두에게 보인다. 켜져 있으면 팀장이 아닌 사람에게는 보내지도 않는다.
@@ -1055,7 +1058,7 @@ app.get("/schedule", async c => {
     const memo = new Map((q.results as { member_id: number; data: string }[]).flatMap(x => Object.values(readDraft(x.data)?.slots ?? {}).flat().flatMap(p => (p.memo?.trim() ? [[`${x.member_id}|${nameKey(p.name)}`, p.memo] as const] : []))));
     for (const x of loaded) for (const i of x.list) { const m = memo.get(`${i.member}|${nameKey(i.p.name)}`); if (m) i.p = { ...i.p, memo: m }; }
   }
-  return c.json({ gears: (gm.results as { member_id: number; data: string }[]).map(x => ({ member_id: x.member_id, moves: readMoves(x.data) })), undo, redo, missed, missOnly, loaded: loaded.map(({ hid: _, done: __, only: ___, ...x }) => x), members, away: everyone.filter(hidden), drafts, reports: (r.results as Record<string, unknown>[]).map(parseRow), leaves: l.results, halves: h.results, events: e.results, all });
+  return c.json({ duties: sd.results, gears: (gm.results as { member_id: number; data: string }[]).map(x => ({ member_id: x.member_id, moves: readMoves(x.data) })), undo, redo, missed, missOnly, loaded: loaded.map(({ hid: _, done: __, only: ___, ...x }) => x), members, away: everyone.filter(hidden), drafts, reports: (r.results as Record<string, unknown>[]).map(parseRow), leaves: l.results, halves: h.results, events: e.results, all });
 });
 /** 「미실시 팀장만 보기」를 켜고 끈다. 모든 PC 에 함께 적용된다. */
 app.put("/schedule/miss-only", leaderOnly, async c => {
@@ -1421,7 +1424,7 @@ app.post("/schedule/loaded/clear", undoable(["loaded_starts"]), async c => {
 app.get("/admin/range", async c => {
   const from = c.req.query("from"), to = c.req.query("to");
   if (!isDate(from) || !isDate(to)) return bad(c, "기간을 골라 주세요");
-  const [m, r, a, i, l, h, k, s] = await c.env.DB.batch([
+  const [m, r, a, i, l, h, k, s, sd] = await c.env.DB.batch([
     c.env.DB.prepare("SELECT id, name, part, role, sort, active, created_at FROM members ORDER BY sort, id"),
     c.env.DB.prepare("SELECT * FROM reports WHERE work_date BETWEEN ? AND ? ORDER BY work_date").bind(from, to),
     c.env.DB.prepare("SELECT * FROM attendance WHERE work_date BETWEEN ? AND ?").bind(from, to),
@@ -1431,10 +1434,11 @@ app.get("/admin/range", async c => {
     c.env.DB.prepare("SELECT id, member_id, day, half FROM half_leaves WHERE day BETWEEN ? AND ?").bind(from, to),
     c.env.DB.prepare(MARKS).bind(from, to),
     c.env.DB.prepare("SELECT work_date, member_id, item_id, value FROM board_scores WHERE work_date BETWEEN ? AND ?").bind(from, to),
+    satDuties(c.env.DB, from, to),
   ]);
   const config = await readConfig(c.env.DB);
   return c.json({
-    board: s.results, activities: k.results as ActivityMark[], members: m.results, reports: (r.results as Record<string, unknown>[]).map(parseRow), attendance: a.results, instructions: i.results, leaves: l.results, halves: h.results,
+    duties: sd.results, board: s.results, activities: k.results as ActivityMark[], members: m.results, reports: (r.results as Record<string, unknown>[]).map(parseRow), attendance: a.results, instructions: i.results, leaves: l.results, halves: h.results,
     config, fills: await readFills(c.env.DB, from, to, config), version: await rangeVersion(c.env.DB, from, to),
   });
 });
@@ -1450,6 +1454,7 @@ async function rangeVersion(db: D1Database, from: string, to: string) {
     db.prepare("SELECT COUNT(*) n, MAX(updated_at) t FROM app_config"),
     db.prepare("SELECT COUNT(*) n, MAX(updated_at) t FROM leaves"),
     db.prepare("SELECT COUNT(*) n, MAX(updated_at) t FROM half_leaves"),
+    db.prepare("SELECT COUNT(*) n, MAX(updated_at) t FROM saturday_duty WHERE day BETWEEN ? AND ?").bind(from, to),
     db.prepare("SELECT COUNT(*) n, GROUP_CONCAT(name || part || active || sort) t FROM members"),
   ]);
   return rows.map(r => { const x = (r.results[0] ?? {}) as { n?: number; t?: string }; return `${x.n ?? 0}:${x.t ?? ""}`; }).join("|");

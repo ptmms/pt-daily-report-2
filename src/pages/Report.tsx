@@ -3,7 +3,7 @@ import Handover from "../components/Handover";
 import EndReportForm from "../components/EndReportForm";
 import InstructionBox, { type Instruction } from "../components/InstructionBox";
 import ScheduleEditor from "../components/ScheduleEditor";
-import { isDoer, type EndReport, nameKey, HALF_LABEL, type Half, type HalfLeave, type Leave, type Patient, type Prefs, type StartReport, DUE, addDays, addMoved, carryStart, cleanPrefs, configFor, dateKo, emptyEnd, emptyStart, type EquipUse, type GearMove, gearUses, equipOf, equipUses, sameTime, schedulePatients, halfOf, kindByHour, mergeStart, missedOf, normalizeEnd, syncMissed, normalizeStart, offHalves, onLeave, openRowsOf, timeKo, WEEKDAYS } from "../domain";
+import { isDoer, type EndReport, nameKey, HALF_LABEL, type Half, type HalfLeave, type Leave, type Patient, type Prefs, type StartReport, DUE, addDays, addMoved, carryStart, cleanPrefs, configFor, dateKo, emptyEnd, emptyStart, type EquipUse, type GearMove, gearUses, equipOf, equipUses, sameTime, schedulePatients, halfOf, kindByHour, mergeStart, isHidden, isSaturday, PART_RX, satOutOf, syncSat, missedOf, normalizeEnd, syncMissed, normalizeStart, offHalves, onLeave, openRowsOf, timeKo, WEEKDAYS } from "../domain";
 import { EVERY, type Fixed, applyFixed, dowOf, dropFixed, endedBy, fixedAt, fixedOf, followFixed, isLive, onDay } from "../fixed";
 import { ApiError, api } from "../lib/api";
 import { memoSig } from "../lib/handover";
@@ -151,8 +151,8 @@ export default function Report() {
       if (ds) setSync(sync.current, true); else writeDraft(syncKey(me.id, date), null);
       if (clash) setFresh(remote);
       if (joined || (!ds && remote && !map.start)) setNote("전체스케줄이나 다른 PC에서 바뀐 내용을 반영했어요.");
-      // 아직 안 낸 마감 보고에는 시작 전 보고의 미실시 체크를 채워 둔다.
-      setEnd(begun && !map.end && date <= today ? { ...e, missed: syncMissed(e.missed, missedOf(begun, config.lunch)) } : e);
+      // 아직 안 낸 마감 보고에는 시작 전 보고의 미실시 체크와 토요일의 외래환자를 채워 둔다.
+      setEnd(begun && !map.end && date <= today ? fromStart(e, begun) : e);
       if (begun) setStart(begun);
       else {
         const last = await api<{ report: Row | null; loaded: StartReport | null }>(`/api/reports/last-start?date=${date}`).catch(() => ({ report: null, loaded: null }));
@@ -350,11 +350,15 @@ export default function Report() {
 
   function update<T>(k: Kind, set: (v: T) => void) { return (v: T) => { set(v); setDirty(d => ({ ...d, [k]: true })); writeDraft(draftKey(me!.id, date, k), k === "start" ? { ...v, off: off.current } : v); if (k === "start" && kept.current !== sync.current.at) setSync(sync.current, true); setMsg({}); }; }
 
-  /** 시작 전 보고의 미실시 체크를 마감 보고의 미실시 환자에 옮긴다. 바뀐 것이 없으면 그대로 둔다. */
+  /** 토요일이면 마감 보고의 토요외래에 저절로 넣을 환자들. 토요일이 아니거나 이 치료실에 없는 항목이면 null. */
+  function satWant(s: StartReport) { return isSaturday(date) && !isHidden(config, "saturday", me?.part) ? satOutOf(s, config.lunch, PART_RX[me?.part ?? ""] ?? config.rxGroups[0]?.name ?? "") : null; }
+  /** 시작 전 보고에서 정해지는 마감 보고의 줄(미실시 환자, 토요외래)을 맞춘다. */
+  function fromStart(e: EndReport, s: StartReport): EndReport { const sat = satWant(s); return { ...e, missed: syncMissed(e.missed, missedOf(s, config.lunch)), ...(sat && { saturday: syncSat(e.saturday, sat) }) }; }
+  /** 시작 전 보고의 미실시 체크와 토요일 외래환자를 마감 보고에 옮긴다. 바뀐 것이 없으면 그대로 둔다. */
   function fillMissed(s: StartReport) {
     if (ahead || !editable) return;
-    const missed = syncMissed(end.missed, missedOf(s, config.lunch));
-    if (JSON.stringify(missed) !== JSON.stringify(end.missed)) update<EndReport>("end", setEnd)({ ...end, missed });
+    const next = fromStart(end, s), sig = (e: EndReport) => JSON.stringify([e.missed, e.saturday]);
+    if (sig(next) !== sig(end)) update<EndReport>("end", setEnd)(next);
   }
   /** 고정을 풀고(remove) 고정한다(add). 한꺼번에 저장한다. 화면에 먼저 보이고, 저장하지 못하면 서버의 것으로 되돌린다. */
   function savePin(remove: Fixed[], add: Fixed[]) {
@@ -410,10 +414,10 @@ export default function Report() {
   const changeStart = (v: StartReport) => {
     if (!pin.locked) for (const x of followFixed(live(), dow, start, v, config.lunch)) savePin([x.from], [x.to]);
     update<StartReport>("start", setStart)(v);
-    const was = JSON.stringify(missedOf(start, config.lunch)), next = JSON.stringify(missedOf(v, config.lunch));
-    if (was === next) return;
+    const miss = (s: StartReport) => JSON.stringify(missedOf(s, config.lunch)), sat = (s: StartReport) => JSON.stringify(satWant(s)), a = miss(start) !== miss(v), b = sat(start) !== sat(v);
+    if (!a && !b) return;
     fillMissed(v);
-    if (saved.end && !ahead) setMsg({ ok: "마감 보고의 미실시 환자도 바뀌었어요. 이미 낸 마감 보고는 다시 제출해 주세요" });
+    if (saved.end && !ahead) setMsg({ ok: `마감 보고의 ${[a && "미실시 환자", b && "토요외래"].filter(Boolean).join("와 ")}도 바뀌었어요. 이미 낸 마감 보고는 다시 제출해 주세요` });
   };
 
   /** 물어본 뒤 바꾸고, 바로 저장해 전체스케줄에도 나오게 한다. 안 낸 날이면 낸 것으로 치지 않는다. */
@@ -454,6 +458,8 @@ export default function Report() {
       setDirty(d => ({ ...d, [tab]: false }));
       if (tab === "start") { setFresh(null); setStart(normalizeStart(r.report.data)); setSync(ROW(r.report), false); sentSig.current = ""; }
       writeDraft(draftKey(me!.id, date, tab), null);
+      // 채워 둔 스케줄을 고치지 않고 그대로 냈어도 토요일의 외래환자가 마감 보고에 들어가게 한다.
+      if (tab === "start" && !saved.end && isSaturday(date)) fillMissed(normalizeStart(r.report.data));
       if (tab === "end" && dirty.start && saved.start && !fresh) {
         // 시작 전 보고에서 미실시 체크만 바꿨으면 같이 저장한다. 다른 것도 고쳤으면 그대로 두고 직접 내게 한다.
         const plain = (d: unknown) => JSON.stringify(carryStart(d));

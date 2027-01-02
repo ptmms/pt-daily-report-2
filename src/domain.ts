@@ -418,7 +418,7 @@ export type StartReport = { interval: 30 | 20; halfAm: boolean; halfPm: boolean;
 /** auto: 시작 전 보고의 미실시 체크로 들어온 줄. 체크를 빼면 같이 빠진다. */
 export type MissedRow = { name: string; type: PatientType; bid: boolean; reason: string; etc: string; auto?: true };
 /** 추가처방·토요외래 한 줄: 묶음(운동/작업/통증) 안에서 여러 치료항목을 고른다. days 는 외래 추가처방의 일수(0 = 안 적음, 1일로 센다). */
-export type RxRow = { name: string; type: PatientType; days: number; bid: boolean; group: string; items: string[]; etc: string; /** 셀 때만 붙는다(onceOut): again 은 같은 날 앞줄에 이미 나온 외래환자, span 은 그 환자의 가장 긴 일수 */ again?: true; span?: number };
+export type RxRow = { name: string; type: PatientType; days: number; bid: boolean; group: string; items: string[]; etc: string; /** 시작 전 보고에서 저절로 들어온 토요외래 줄 */ auto?: true; /** 셀 때만 붙는다(onceOut): again 은 같은 날 앞줄에 이미 나온 외래환자, span 은 그 환자의 가장 긴 일수 */ again?: true; span?: number };
 export type IncidentRow = { kind: string; type: PatientType; reported: boolean; items: string[]; etc: string; reason: string };
 export type LunchRow = { name: string; staff: boolean; type: PatientType; group: string; items: string[]; etc: string; /** 셀 때만 붙는다(onceOut) */ again?: true };
 /** 기타 활동. 긍정은 +1점, 부정은 −1점을 제안하고, 팀장이 수락해야 근태확인 점수에 들어간다. */
@@ -484,7 +484,7 @@ export function normalizeEnd(d: Partial<EndReport> | null | undefined): EndRepor
     items: [...new Set((Array.isArray(x?.items) ? x.items.map(String) : x?.item ? [str(x.item)] : []).map(fixTx))], etc: str(x?.etc),
   });
   e.extra = arr(r.extra).map(rx);
-  e.saturday = arr(r.saturday).map(rx);
+  e.saturday = arr(r.saturday).map(x => ({ ...rx(x), ...(x?.auto ? { auto: true as const } : {}) }));
   // 구분을 일부러 푼 줄("")은 빈 채로 둔다. 건수와 점수에는 들어가지 않는다.
   e.incidents = arr(r.incidents).map(x => ({
     kind: x?.kind === "" ? "" : fixIncident(str(x?.kind)) || INCIDENT_KINDS[0], type: ptype(x?.type), reported: !!x?.reported,
@@ -638,6 +638,17 @@ export function missedOf(s: StartReport, lunch: Config["lunch"]): MissedRow[] {
     else rows.push({ name: p.name.trim(), type: p.type, bid: false, reason: "", etc: "", auto: true });
   }
   return rows;
+}
+/** 토요일 시작 전 보고의 외래환자 가운데 미실시로 체크하지 않은 사람을 마감 보고의 토요외래 줄로. 외래는 하루 한 번이라 이름마다 한 줄이고, 한 번이라도 치료했으면 넣는다. */
+export function satOutOf(s: StartReport, lunch: Config["lunch"], group: string): RxRow[] {
+  const rows = new Map<string, RxRow>();
+  for (const p of schedulePatients(s, lunch)) if (p.type === "외래" && !p.missed && !rows.has(nameKey(p.name))) rows.set(nameKey(p.name), { ...blankRx(group), name: p.name.trim(), auto: true });
+  return [...rows.values()];
+}
+/** 저절로 들어온 토요외래 줄을 시작 전 보고에 맞춘다. 직접 적은 줄과 골라 둔 치료항목은 그대로 둔다. */
+export function syncSat(rows: RxRow[], want: RxRow[]): RxRow[] {
+  const keys = new Set(want.map(w => nameKey(w.name))), out = rows.filter(r => !r.auto || keys.has(nameKey(r.name))), have = new Set(out.map(r => nameKey(r.name)));
+  return [...out, ...want.filter(w => !have.has(nameKey(w.name)))];
 }
 /**
  * 하루에 두 번 치료하는 입원환자의 미실시는 두 명으로 센다. 셈할 때만 쓰고 저장하지 않는다.
@@ -1300,3 +1311,6 @@ export function cleanTotals(raw: unknown): Record<string, number> {
 export const cleanWidth = (v: unknown) => { const n = Math.round(Number(v) * 10) / 10; return n >= 30 && n <= 85 ? n : 0; };
 
 export const isSaturday = (date: string) => new Date(`${date}T00:00:00Z`).getUTCDay() === 6;
+/** 토요휴무인가: 휴가 메뉴의 토요근무에 그날 근무자가 있는데 이 사람은 없다. 아무도 적지 않은 토요일은 알 수 없어 아니다. */
+export const satRest = (duties: { day: string; member_id: number }[] | undefined, date: string, id: number) =>
+  isSaturday(date) && !!duties?.some(d => d.day === date) && !duties.some(d => d.day === date && d.member_id === id);

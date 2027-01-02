@@ -7,7 +7,7 @@ import SameGear, { type GearUser } from "../components/SameGear";
 import { OFF, inputCls } from "../components/fields";
 import {
   HALF_LABEL, MAIN_TX, type Member, PARTS, PART_COLOR, PATIENT_TYPES, type Patient, type StartReport,
-  addDays, blankPatient, coverOf, cptType, dateKo, emptyStart, equipOf, gearUses, type GearMove, fitEquip, halfOf, halfOff, isCpt, makeSlots, normalizeStart, onLeave, sameTime, personColors, schedulePatients, timeKo, nameKey,
+  addDays, blankPatient, coverOf, cptType, dateKo, emptyStart, equipOf, gearUses, type GearMove, fitEquip, halfOf, halfOff, isCpt, makeSlots, normalizeStart, onLeave, satRest, sameTime, personColors, schedulePatients, timeKo, nameKey,
 } from "../domain";
 import Tip from "../components/Tip";
 import { ApiError, api } from "../lib/api";
@@ -19,7 +19,7 @@ type Spot = { member: number; time: string; i: number };
 /** 불러온 스케줄의 환자는 자리 번호(i)가 LOAD 부터다. LOAD 를 뺀 수가 loads 의 차례다. */
 const LOAD = 10_000;
 type Load = LoadedItem & { /** 누구의 불러온 스케줄인가 */ row: Loaded; /** 그 목록에서의 차례 */ k: number };
-type Col = { /** 낸 뒤에 휴가를 넣어도 환자를 그대로 보일 구간 */ keep: { am: boolean; pm: boolean }; /** 불러온 스케줄(이 사람의 것) */ loaded?: Loaded; /** 치료사 칸에는 없고 장비사용에만 나오는 사람(설정에서 뺀 팀장) */ side: boolean; m: Member; report?: Report; start: StartReport; /** 아직 안 낸 보고라 전체스케줄에서 옮긴 환자(moved)만 보이는 칸 */ onlyMoved: boolean; off: boolean; /** 장비사용에서만 쓰는, 아직 안 낸 보고. at 은 적어 둔 때이고 비었으면 아직 서버에 없다 */ draft?: { start: StartReport; at: string }; half?: "am" | "pm"; can: boolean; slots: ReturnType<typeof makeSlots>; count: number; tx: [string, number][] };
+type Col = { /** 낸 뒤에 휴가를 넣어도 환자를 그대로 보일 구간 */ keep: { am: boolean; pm: boolean }; /** 불러온 스케줄(이 사람의 것) */ loaded?: Loaded; /** 치료사 칸에는 없고 장비사용에만 나오는 사람(설정에서 뺀 팀장) */ side: boolean; m: Member; report?: Report; start: StartReport; /** 아직 안 낸 보고라 전체스케줄에서 옮긴 환자(moved)만 보이는 칸 */ onlyMoved: boolean; off: boolean; /** 토요휴무(토요근무표에 없고 보고도 내지 않음) */ satOff: boolean; /** 장비사용에서만 쓰는, 아직 안 낸 보고. at 은 적어 둔 때이고 비었으면 아직 서버에 없다 */ draft?: { start: StartReport; at: string }; half?: "am" | "pm"; can: boolean; slots: ReturnType<typeof makeSlots>; count: number; tx: [string, number][] };
 
 /** 장비사용의 한 줄. waiting 은 아직 내지 않은 보고의 환자다. 여기서 고치면 그 사람이 적던 시작 전 보고가 바뀌고, 낸 것으로 치지 않는다. */
 type Use = { p: Patient; /** 시간표의 치료사 */ c: Col; /** 장비사용에서 보일 시간과 장비. 여기서만 옮겼으면 시간표(home)와 다르다 */ time: string; equip: string; home: { time: string; equip: string }; /** 여기서만 옮긴 환자 */ away: boolean; i: number; from: number; to: number; clash: boolean; waiting: boolean };
@@ -134,7 +134,7 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
       const shape = loaded && !report && !onlyMoved ? { ...start, interval: loaded.interval, lunchOn: loaded.lunchOn } : start;
       const listed = schedulePatients(keep.am || keep.pm ? { ...start, halfAm: start.halfAm && !keep.am, halfPm: start.halfPm && !keep.pm } : start, config.lunch).filter(p => (!kind || p.type === kind) && (!onlyMoved || p.moved));
       const tx = MAIN_TX.flatMap((t): [string, number][] => { const n = listed.filter(p => p.tx.includes(t)).length; return n ? [[t, n]] : []; });
-      return { side: !listed_.has(m.id), m, report, start: shape, keep, loaded, onlyMoved, ...(left && own ? { draft: { start: own, at: left.updated_at } } : {}), half: halfOf(halves, m.id, date), off: onLeave(leaves, m.id, date), can: canEditSchedule({ all, canReport, me: me?.id ?? 0, today }, m.id, date), slots: makeSlots(shape.interval, config.lunch), count: listed.length, tx };
+      return { side: !listed_.has(m.id), m, report, start: shape, keep, loaded, onlyMoved, ...(left && own ? { draft: { start: own, at: left.updated_at } } : {}), half: halfOf(halves, m.id, date), off: onLeave(leaves, m.id, date), satOff: !report && !onLeave(leaves, m.id, date) && satRest(data.d.duties, date, m.id), can: canEditSchedule({ all, canReport, me: me?.id ?? 0, today }, m.id, date), slots: makeSlots(shape.interval, config.lunch), count: listed.length, tx };
     });
   }, [data, date, all, me, today, config.lunch, canReport, kind]);
   const cols = useMemo(() => everyone.filter(c => !c.side), [everyone]);
@@ -629,7 +629,7 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
     return () => window.clearTimeout(t);
   }, [finding, date]);
   const events = data?.date === date ? data.d.events : [];
-  const offs = shown.filter(c => c.off), halves = shown.filter(c => !c.off && c.half), waiting = shown.filter(c => !c.report && !c.off && c.m.role !== "leader");
+  const offs = shown.filter(c => c.off), halves = shown.filter(c => !c.off && c.half), waiting = shown.filter(c => !c.report && !c.off && !c.satOff && c.m.role !== "leader");
 
   return (
     <main ref={page} className="mx-auto max-w-[1520px] px-4 py-3 sm:px-6">
@@ -663,7 +663,7 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
             className={`${tally} border hover:shadow-[0_0_0_2px_#8CC3CA] ${on ? "border-[#0B5862] bg-[#0B5862] text-white" : n ? "border-[#8CC3CA] bg-[#DDF0F2] text-[#0B4B55]" : "border-[#DCE5EA] bg-white text-[#6B8090]"}`}>{t} <b className={tallyNo}>{n}</b>명</button>; })}
         </div>
         {tx && <b className="text-[#0B5862]">{kind && `${kind} `}{tx} 환자만 보는 중</b>}
-        <span>보고 <b className="tabular-nums">{shown.filter(c => c.report).length}</b>/{shown.filter(c => c.report || (!c.off && c.m.role !== "leader")).length}명</span>
+        <span>보고 <b className="tabular-nums">{shown.filter(c => c.report).length}</b>/{shown.filter(c => c.report || (!c.off && !c.satOff && c.m.role !== "leader")).length}명</span>
         {offs.length > 0 && <span className="text-[#7A5200]">휴가 {offs.map(c => c.m.name).join(", ")}</span>}
         {halves.length > 0 && <span className="text-[#7A5200]">반차 {halves.map(c => `${c.m.name}(${c.half === "am" ? "오전" : "오후"})`).join(", ")}</span>}
         {waiting.length > 0 && <span className="text-[#A86A00]">아직 안 냄 {waiting.map(c => c.m.name).join(", ")}</span>}
@@ -717,7 +717,7 @@ export default function Schedule({ fixed }: { /** 엑셀에 옮기려고 정해�
                     {(c.report || c.count > 0) && <b className="text-[13px] tabular-nums text-[#0B5862]">{c.count}명</b>}
                     {c.tx.map(([t, n]) => <span key={t} className="whitespace-nowrap">{t} <b className="tabular-nums">{n}</b></span>)}
                   </p>
-                  <p title={c.report?.edited_by ? `${c.report.edited_by}님이 고침` : undefined} className="truncate text-[11px] leading-4 text-[#7C93A2]">{c.report ? <>{timeKo(c.report.updated_at).split(" ").pop()}{c.report.edited_by && " 고침"}</> : c.off ? "쉬는 날" : "아직 안 냄"}</p>
+                  <p title={c.report?.edited_by ? `${c.report.edited_by}님이 고침` : undefined} className="truncate text-[11px] leading-4 text-[#7C93A2]">{c.report ? <>{timeKo(c.report.updated_at).split(" ").pop()}{c.report.edited_by && " 고침"}</> : c.off ? "쉬는 날" : c.satOff ? <span data-sat-off className="text-[13px] font-bold text-[#C8102E]">토요휴무</span> : "아직 안 냄"}</p>
                   {c.loaded && !c.report && <p title={`${c.loaded.src_date ? `${dateKo(c.loaded.src_date)}의 스케줄에 이날의 고정 환자를 더해` : "이날의 고정 환자를"} 불러온 것이에요. 이 사람의 일일 보고에도 채워지고, 보고를 낼 때까지는 통계와 위의 인원에 세지 않아요`} className="truncate text-[11px] font-semibold leading-4 text-[#5B3F8C]">불러옴 {c.loaded.n ?? c.loaded.list.length}명{c.loaded.src_date && ` · ${Number(c.loaded.src_date.slice(5, 7))}/${Number(c.loaded.src_date.slice(8))}`}</p>}
                 </div>
               ))}
@@ -817,7 +817,7 @@ function PatientDialog({ from: first, to, patient, gear, use, others = [], cols:
         <label className="grid gap-1 text-sm font-medium">환자명<input autoFocus value={p.name} maxLength={40} onChange={e => setP({ ...p, name: e.target.value, ...cptType(p.name, e.target.value) })} className={inputCls} /></label>
         <div className="grid grid-cols-2 gap-3">
           <label className="grid gap-1 text-sm font-medium">치료사
-            <select value={spot.member} disabled={!!use} title={use && "장비사용에서 옮겨도 치료사는 바뀌지 않아요"} onChange={e => setSpot({ ...spot, member: Number(e.target.value) })} className={inputCls}>{cols.map(c => <option key={c.m.id} value={c.m.id}>{c.m.name}{c.off ? " (휴가)" : c.report || use ? "" : " (아직 안 냄)"}</option>)}</select></label>
+            <select value={spot.member} disabled={!!use} title={use && "장비사용에서 옮겨도 치료사는 바뀌지 않아요"} onChange={e => setSpot({ ...spot, member: Number(e.target.value) })} className={inputCls}>{cols.map(c => <option key={c.m.id} value={c.m.id}>{c.m.name}{c.off ? " (휴가)" : c.satOff ? " (토요휴무)" : c.report || use ? "" : " (아직 안 냄)"}</option>)}</select></label>
           <label className="grid gap-1 text-sm font-medium">시간
             <select value={good ? spot.time : ""} onChange={e => setSpot({ ...spot, time: e.target.value })} className={inputCls}>{!good && <option value="">골라 주세요</option>}{times.map(s => <option key={s.time}>{s.time}</option>)}</select></label>
         </div>

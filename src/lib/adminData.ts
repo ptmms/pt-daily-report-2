@@ -7,7 +7,7 @@ export type InstructionRow = { id: number; work_date: string; member_id: number;
 export type RangeData = {
   members: Member[]; reports: ReportRow[]; attendance: { work_date: string; member_id: number; score: number }[]; config: Config;
   /** 현황판 추가 항목에 넣은 값 */ board: { work_date: string; member_id: number; item_id: string; value: number }[];
-  instructions: InstructionRow[]; leaves: Leave[]; halves: HalfLeave[]; /** 기타 활동 점수의 수락 기록 */ activities: ActivityMark[]; /** 날마다의 평균(meanFills) */ fills?: Fills; version?: string;
+  instructions: InstructionRow[]; leaves: Leave[]; halves: HalfLeave[]; /** 기타 활동 점수의 수락 기록 */ activities: ActivityMark[]; /** 토요근무표의 근무자 */ duties?: { day: string; member_id: number }[]; /** 날마다의 평균(meanFills) */ fills?: Fills; version?: string;
 };
 
 // 같은 기간을 다시 열면 지난번 결과를 먼저 보여 주고 뒤에서 새로 읽는다.

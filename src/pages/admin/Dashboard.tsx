@@ -8,7 +8,7 @@ import VoicePopup from "../../components/VoicePopup";
 import ScheduleEditor from "../../components/ScheduleEditor";
 import {
   type ActivityMark, activityBasis, activityProposal, boardKey, type Config, type DayInput, type EndReport, DUTY_KEYS, DUTY_LABEL, type DutyKey, type FillKey, FILL_KEYS, type FillSum, fillPeriod, isDoer, lunchOnDuty, DEFAULT_CONFIG, itemNos, nameOf, orderedKeys, type Member, PARTS, PART_COLOR, SEVERE_INCIDENTS,
-  type StartReport, HALF_LABEL, addDays, autoDuties, boardMetrics, boardOff, dutyId, duties, fillId, halfOf, dateKo, datesBetween, emptyEnd, emptyStart, fee, hasSevere, isHidden, itemLabel, itemPoints, metrics, normalizeEnd, normalizeStart, num, onLeave, round1, timeKo, won,
+  type StartReport, HALF_LABEL, addDays, autoDuties, boardMetrics, boardOff, dutyId, duties, fillId, halfOf, dateKo, datesBetween, emptyEnd, emptyStart, fee, hasSevere, isHidden, itemLabel, itemPoints, metrics, normalizeEnd, normalizeStart, num, onLeave, satRest, round1, timeKo, won,
 } from "../../domain";
 import { api } from "../../lib/api";
 import { ask } from "../../lib/ask";
@@ -36,8 +36,8 @@ const Both = ({ n, p, zero = true }: { n: React.ReactNode; p: number; /** 둘 �
   <span className={`whitespace-nowrap ${zero && !p && (n === 0 || n === "0") ? "text-[#A9BAC5]" : ""}`}>{n} <span className={`text-[13px] font-normal ${p < 0 ? "text-[#B3261E]" : p ? SCORE : "text-[#A9BAC5]"}`}>({num(p)}점)</span></span>
 );
 /** 하루를 볼 때 보고 보내지 않음 줄의 상태. 9시와 18시를 기다리지 않고 보내는 대로 「보냄」이 된다. 점수는 정한 시각에 붙는다. */
-function SentMark({ sent, late, over, off, big }: { sent: boolean; late?: boolean; over?: boolean; off?: boolean; /** 숫자 0 대신 그 자리에 놓을 때 */ big?: boolean }) {
-  const [t, cls] = sent ? (late ? ["늦게 보냄", "bg-[#FFE9C7] text-[#7A5200]"] : ["보냄", "bg-[#CDEBD8] text-[#0B5A3C]"]) : off ? ["", ""] : over ? ["안 보냄", "bg-[#F9DEDA] text-[#9A2B22]"] : ["아직", "bg-white text-[#6B8392]"];
+function SentMark({ sent, late, over, off, rest, big }: { sent: boolean; late?: boolean; over?: boolean; off?: boolean; /** 토요휴무 */ rest?: boolean; /** 숫자 0 대신 그 자리에 놓을 때 */ big?: boolean }) {
+  const [t, cls] = sent ? (late ? ["늦게 보냄", "bg-[#FFE9C7] text-[#7A5200]"] : ["보냄", "bg-[#CDEBD8] text-[#0B5A3C]"]) : off ? ["", ""] : rest ? ["토요휴무", "bg-[#E3E9EE] text-[#3B5566]"] : over ? ["안 보냄", "bg-[#F9DEDA] text-[#9A2B22]"] : ["아직", "bg-white text-[#6B8392]"];
   return t ? <span data-sent={t} className={`ml-auto block w-fit whitespace-nowrap rounded font-semibold ${big ? "px-1.5 text-[13px] leading-6" : "mt-0.5 px-1 text-[12px] leading-[17px]"} ${cls}`}>{t}</span> : null;
 }
 /** 「미실시 없음」 줄의 값: 없으면 「없음」, 있으면 미실시 환자 수. 마감 보고를 안 냈거나 이 항목이 없는 치료실이면 「—」. */
@@ -141,12 +141,14 @@ function Board({ fixed, onCum }: { fixed?: { from: string; to: string }; onCum: 
     const half = new Map(ordered.flatMap(m => { const h = leaveDate && halfOf(data.halves, m.id, leaveDate); return h ? [[m.id, h] as const] : []; }));
     const offNext = new Set(ordered.filter(m => off.has(m.id) && isOff(m.id, addDays(leaveDate, 1))).map(m => m.id));
     // 휴가자는 보고할 사람 수에서 뺀다(그래도 보고를 냈으면 넣는다).
-    const due = (k: "started" | "ended") => ordered.filter(m => !off.has(m.id) || per.get(m.id)![k]).length;
+    // 토요일에 근무자가 아니고 아무 보고도 내지 않은 사람. 보고를 냈으면 나와서 일한 것으로 본다.
+    const satOff = new Set(from === to ? ordered.filter(m => !off.has(m.id) && satRest(data.duties, from, m.id) && !per.get(m.id)!.started && !per.get(m.id)!.ended).map(m => m.id) : []);
+    const due = (k: "started" | "ended") => ordered.filter(m => (!off.has(m.id) && !satOff.has(m.id)) || per.get(m.id)![k]).length;
     // 적용인원에서 뺄 휴가자: 기간이면 평일 내내 휴가인 사람만. 휴가인데도 마감 보고를 냈으면 넣는다. 팀장은 휴가 표시만 하려고 나온 것이라 처음부터 세지 않는다.
     const work = dates.filter(d => { const w = new Date(`${d}T00:00:00Z`).getUTCDay(); return w > 0 && w < 6; }), span = work.length ? work : dates;
     const absent = ordered.filter(m => !per.get(m.id)!.ended && span.every(d => isOff(m.id, d)));
     const away = absent.filter(m => m.role !== "leader").length, all = ordered.length - (absent.length - away);
-    return { groups, ordered, per, config: data.config, idx, off, offNext, half, due, /** 적용인원의 처음 수 */ all, away, /** 이 줄의 적용인원에서 뺄 휴가자 수 */ awayOf: (key: string) => absent.filter(m => m.role !== "leader" && boardOff(key, m.part)).length };
+    return { groups, ordered, per, config: data.config, idx, off, satOff, offNext, half, due, /** 적용인원의 처음 수 */ all, away, /** 이 줄의 적용인원에서 뺄 휴가자 수 */ awayOf: (key: string) => absent.filter(m => m.role !== "leader" && boardOff(key, m.part)).length };
   }, [data, from, to, leaveDate]);
 
   async function saveAttendance(memberId: number, raw: string) {
@@ -281,7 +283,7 @@ function Board({ fixed, onCum }: { fixed?: { from: string; to: string }; onCum: 
                       ) : <span className="block text-[15px] font-semibold">{offMark}{halfMark}{m.name}</span>}
                       {single && d?.startRow && <span className="block text-xs font-normal whitespace-nowrap text-[#0B6B4F]" title="시작 전 보고를 보낸 시각이에요">시작 {timeKo(d.startRow.submitted_at).split(" ").pop()}</span>}
                       <span className={`block text-xs font-normal ${p.ended ? "text-[#0B6B4F]" : "text-[#9AACB8]"}`}>
-                        {single ? (d?.endRow ? `마감 ${timeKo(d.endRow.updated_at).split(" ").pop()}` : off ? "보고 안 함" : "마감 전") : `마감 ${p.ended}일`}
+                        {single ? (d?.endRow ? `마감 ${timeKo(d.endRow.updated_at).split(" ").pop()}` : off ? "보고 안 함" : view.satOff.has(m.id) ? "토요휴무" : "마감 전") : `마감 ${p.ended}일`}
                       </span>
                       {leader && !fixed && <button type="button" data-xl="skip" aria-haspopup="dialog" aria-label={`${m.name} 보고 수정·삭제`} onClick={() => gate.close(() => { setOpen(null); setRecords(m); })} title={`${m.name}님의 보고를 고치거나 지워요. 지난 날짜도 돼요`}
                         className="mt-0.5 rounded border border-[#C9D6DE] bg-white px-1.5 text-[12px] font-medium leading-5 text-[#3B5566] hover:border-[#0E6B78] hover:text-[#0B5862]">수정·삭제</button>}
@@ -298,12 +300,12 @@ function Board({ fixed, onCum }: { fixed?: { from: string; to: string }; onCum: 
                 return (
                   <tr key={k} className={`border-t border-[#D5E0E7] ${DUTY_BG}`}>
                     <th scope="row" className={th.replace("bg-white", DUTY_BG)}><span className="mr-2 inline-block w-5" /><span className="inline-block align-middle leading-tight">{DUTY_LABEL[k]}<span className="block text-[12px] font-normal text-[#5B7180]">{k === "noMissed" ? (moved ? `점수는 아래 「${itemLabel(view.config, "missed")}」에 들어가요` : "마감 보고를 보내면 바로 세요") : single ? <>보냄 <b className="font-semibold text-[#0B6B4F]">{view.ordered.filter(m => view.per.get(m.id)![k === "noStart" ? "started" : "ended"]).length}</b>/{view.due(k === "noStart" ? "started" : "ended")}명 · 보내면 바로 바뀌어요</> : "옅은 글씨는 안 보낸 사람"}</span></span></th>
-                    {view.ordered.map(m => { const p = view.per.get(m.id)!; const sent = k === "noStart" ? p.started : p.ended, tip = `${k === "noStart" ? "시작 전 보고" : "마감 보고"} ${!sent ? "안 보냄" : single ? "보냄" : `${sent}일 보냄`}`;
+                    {view.ordered.map(m => { const p = view.per.get(m.id)!; const sent = k === "noStart" ? p.started : p.ended, tip = view.satOff.has(m.id) ? "토요근무표에 없는 사람이에요" : `${k === "noStart" ? "시작 전 보고" : "마감 보고"} ${!sent ? "안 보냄" : single ? "보냄" : `${sent}일 보냄`}`;
                       const n = p.duty[k], pt = p.points[k] ?? 0, miss = k === "noMissed", missN = p.m.missed ?? 0;
                       // 0이면 숫자 대신 보낸 상태나 미실시 환자 수를 적는다.
                       if (!single) return <td key={m.id} className={`${td} ${rest(m.id)}`} title={miss && n ? `미실시가 없는 날 ${n}일` : tip}>{byDay(m, DUTY_LABEL[k], miss ? <><NoMissed none={!missN && n > 0} n={missN} />{!moved && <> <DutyValue only n={n} p={pt} sent={!!sent} /></>}</> : !n && sent ? <SentMark big sent /> : <DutyValue n={n} p={pt} sent={!!sent} />)}</td>;
                       const day = p.days[0].day, side = k === "noStart" ? "start" : "end", v = day.board?.[dutyId(k)], auto = Number(autoDuties(day, view.config)[k]);
-                      const mark = (big: boolean) => <SentMark big={big} sent={!!sent} late={!!day.late?.[side]} over={!!day.expected?.[side]} off={view.off.has(m.id)} />;
+                      const mark = (big: boolean) => <SentMark big={big} sent={!!sent} late={!!day.late?.[side]} over={!!day.expected?.[side]} off={view.off.has(m.id)} rest={view.satOff.has(m.id)} />;
                       const word = miss ? <><NoMissed none={n > 0} n={missN} />{!moved && <> <DutyValue only n={n} p={pt} sent={!!sent} /></>}</> : n ? null : !sent && view.off.has(m.id) ? <span className="text-[#A9BAC5]">—</span> : mark(true);
                       if (!leader) return <td key={m.id} className={`${td} ${rest(m.id)}`} title={tip}>{word ?? <><DutyValue n={n} p={pt} sent={!!sent} />{mark(false)}</>}</td>;
                       const box = { label: `${m.name} ${DUTY_LABEL[k]}`, title: `${tip}. 저절로 센 값은 ${auto}이에요. 1은 있음, 0은 없음이고, 비우면 저절로 센 값으로 돌아가요`, value: v, auto };

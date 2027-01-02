@@ -245,7 +245,7 @@ export default function EndReportForm({ value: v, onChange, config, only, date, 
     saturday: () => show("saturday") && (
         <Section id="end-saturday" no={no("saturday")} title={L("saturday")} count={`총 ${rxHeads(t.saturday, config)}명`}>
           <Rows rows={v.saturday} onChange={r => set("saturday", r)} blank={() => blankRx(partGroup)} minOne={open.includes("saturday") && !!date && isSaturday(date)} addLabel="토요외래 환자 추가"
-            render={(r, put) => rxLines("saturday", r, put, nameInput("saturday", r.name, p => put({ name: p.name }), () => put(blankRx(r.group))))} />
+            render={(r, put) => rxLines("saturday", r, put, nameInput("saturday", r.name, p => put({ name: p.name, auto: undefined }), () => put({ ...blankRx(r.group), auto: undefined })))} />
         </Section>
       ),
     extra: () => show("extra") && <Section id="end-extra" no={no("extra")} title={L("extra")} count={`총 ${rxHeads(t.extra, config)}명`}>
